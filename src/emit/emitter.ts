@@ -113,8 +113,35 @@ class Emitter {
   /** Interface names. Interfaces emit no runtime code. */
   private readonly interfaceNames = new Set<string>();
 
+  /**
+   * User-defined binary operator overloads, `operator'<sym>'(...)`,
+   * keyed by the operator symbol. Each value holds the sanitized
+   * JavaScript function names for that symbol, in source order.
+   */
+  private readonly binaryOperatorFns = new Map<string, string[]>();
+
+  /**
+   * User-defined unary prefix operator overloads,
+   * `prefix'<sym>'(...)`, keyed by the operator symbol.
+   */
+  private readonly prefixOperatorFns = new Map<string, string[]>();
+
   /** The class context active while emitting the current method body, or `null` outside a method. */
   private currentClass: CurrentClassContext | null = null;
+
+  /**
+   * Names of the current function's parameters that carry a
+   * function type, such as `F(:t):t` in a higher-order parameter
+   * list. A call on one of these names invokes the received
+   * function value directly, instead of indexing a container.
+   */
+  private readonly functionValueParamStack: Set<string>[] = [];
+
+  /** True when `name` is a function-typed parameter in the innermost active function. */
+  private isFunctionValueParam(name: string): boolean {
+    const top = this.functionValueParamStack[this.functionValueParamStack.length - 1];
+    return top !== undefined && top.has(name);
+  }
 
   /** A counter for generated unique names. */
   private freshCounter = 0;
@@ -123,6 +150,26 @@ class Emitter {
   private fresh(prefix: string): string {
     this.freshCounter += 1;
     return `__${prefix}${this.freshCounter}`;
+  }
+
+  /**
+   * Gives a valid JavaScript identifier for a Verse function name. A
+   * plain name passes through unchanged. A custom operator name,
+   * such as `operator'+'` or `prefix'-'`, has no valid JavaScript
+   * spelling, so this builds one from the operator symbol's char
+   * codes, for example `$operator_43`.
+   */
+  private jsFunctionName(name: string): string {
+    const match = /^(prefix|operator)'(.+)'$/.exec(name);
+    if (!match) {
+      return name;
+    }
+    const keyword = match[1] as string;
+    const symbol = match[2] as string;
+    const codes = Array.from(symbol)
+      .map((ch) => ch.codePointAt(0))
+      .join("_");
+    return `$${keyword}_${codes}`;
   }
 
   /** Registers every top-level function, struct, and enum, so uses can resolve forward. */
@@ -139,6 +186,15 @@ class Emitter {
           decides: item.effects.includes("decides"),
           suspends: item.effects.includes("suspends"),
         });
+        const opMatch = /^(prefix|operator)'(.+)'$/.exec(item.name);
+        if (opMatch) {
+          const [, keyword, symbol] = opMatch;
+          const jsName = this.jsFunctionName(item.name);
+          const table = keyword === "prefix" ? this.prefixOperatorFns : this.binaryOperatorFns;
+          const list = table.get(symbol as string) ?? [];
+          list.push(jsName);
+          table.set(symbol as string, list);
+        }
       } else if (item.kind === "DefinitionExpr" && item.value.kind === "StructDecl") {
         const fields = (item.value.members as Expr[])
           .filter((m): m is FieldDecl => m.kind === "FieldDecl")
@@ -362,14 +418,24 @@ class Emitter {
   // --- Function definitions --------------------------------------------
 
   private emitFunctionDef(fn: FunctionDef): string {
-    const params = fn.params.map((p) => p.name).join(", ");
-    if (fn.effects.includes("suspends")) {
-      return this.emitSuspendsFunction(fn, params);
+    const jsName = this.jsFunctionName(fn.name);
+    const namedFn = jsName === fn.name ? fn : { ...fn, name: jsName };
+    const params = namedFn.params.map((p) => p.name).join(", ");
+    const functionValueParams = new Set(
+      namedFn.params.filter((p) => p.type.kind === "FunctionType").map((p) => p.name)
+    );
+    this.functionValueParamStack.push(functionValueParams);
+    try {
+      if (namedFn.effects.includes("suspends")) {
+        return this.emitSuspendsFunction(namedFn, params);
+      }
+      if (namedFn.effects.includes("decides")) {
+        return this.emitDecidesFunction(namedFn, params);
+      }
+      return this.emitPlainFunction(namedFn, params);
+    } finally {
+      this.functionValueParamStack.pop();
     }
-    if (fn.effects.includes("decides")) {
-      return this.emitDecidesFunction(fn, params);
-    }
-    return this.emitPlainFunction(fn, params);
   }
 
   /** Emits one class method. Field reads and `Self` compile relative to `this`. */
@@ -377,6 +443,7 @@ class Emitter {
     const params = fn.params.map((p) => p.name).join(", ");
     if (fn.effects.includes("decides")) {
       return this.emitDecidesMethod(fn, params);
+
     }
     return this.emitPlainMethod(fn, params);
   }
@@ -1290,7 +1357,10 @@ class Emitter {
     if (expr.name === "Length") {
       return `rt.one(rt.containerLength(${this.headExpr(expr.target)}))`;
     }
-    return `rt.one((${this.headExpr(expr.target)}).${expr.name})`;
+    // `rt.bindMethod` binds a method value to its target, so a
+    // caller can pass `Obj.Method` as a plain function value with
+    // `Self` still correct inside the method body.
+    return `rt.one(rt.bindMethod(${this.headExpr(expr.target)}, ${JSON.stringify(expr.name)}))`;
   }
 
   /**
@@ -1377,6 +1447,12 @@ class Emitter {
     if (expr.op === "not") {
       return `rt.vnot(${this.emitComp(expr.operand)})`;
     }
+    if (expr.op === "-" || expr.op === "+") {
+      const userFns = this.prefixOperatorFns.get(expr.op);
+      if (userFns !== undefined && userFns.length > 0) {
+        return `rt.one(rt.dispatchUnary(${JSON.stringify(expr.op)}, ${this.headExpr(expr.operand)}, [${userFns.join(", ")}]))`;
+      }
+    }
     if (expr.op === "-") {
       return `rt.one(-(${this.headExpr(expr.operand)}))`;
     }
@@ -1387,6 +1463,12 @@ class Emitter {
   private emitBinaryComp(expr: BinaryExpr): string {
     const left = expr.left;
     const right = expr.right;
+    if ((expr.op === "+" || expr.op === "-" || expr.op === "*" || expr.op === "/")) {
+      const userFns = this.binaryOperatorFns.get(expr.op);
+      if (userFns !== undefined && userFns.length > 0) {
+        return `rt.one(rt.dispatchBinary(${JSON.stringify(expr.op)}, ${this.headExpr(left)}, ${this.headExpr(right)}, [${userFns.join(", ")}]))`;
+      }
+    }
     switch (expr.op) {
       case "+":
         return `rt.one(rt.vadd(${this.headExpr(left)}, ${this.headExpr(right)}))`;
@@ -1522,6 +1604,17 @@ class Emitter {
       return decides
         ? `(${targetExpr}).${methodName}(${args})`
         : `rt.one((${targetExpr}).${methodName}(${args}))`;
+    }
+    if (expr.callee.kind === "Identifier" && this.isFunctionValueParam(expr.callee.name)) {
+      // A call on a higher-order parameter, such as `F(X)` where `F`
+      // has a function type, invokes the received function value
+      // directly. It is not a container index.
+      const calleeName = expr.callee.name;
+      return this.emitCheckedCall(
+        expr.args as Arg[],
+        (names) => `(${calleeName})(${names.join(", ")})`,
+        false
+      );
     }
     // Not a known function: treat this call as a fallible index into an
     // array, a tuple, or a map.

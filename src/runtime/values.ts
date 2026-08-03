@@ -190,6 +190,92 @@ export function vadd<T>(left: T, right: T): T {
 }
 
 /**
+ * Applies a built-in arithmetic operator to a numeric pair. This is
+ * the fast path used when both operands are `int` or `float`.
+ */
+function applyBuiltinArith(op: string, left: number | bigint, right: number | bigint): unknown {
+  switch (op) {
+    case "+":
+      return (left as bigint) + (right as bigint);
+    case "-":
+      return (left as bigint) - (right as bigint);
+    case "*":
+      return (left as bigint) * (right as bigint);
+    case "/":
+      return (left as bigint) / (right as bigint);
+    default:
+      throw new Error(`runtime: operator "${op}" has no built-in arithmetic form`);
+  }
+}
+
+/**
+ * Dispatches a binary operator that a user program can extend with
+ * `operator'<sym>'(...)`. The runtime tries the built-in numeric or
+ * array form first, when both operands are a built-in `int`,
+ * `float`, or `array`. Otherwise it calls the first user-defined
+ * overload given in `userFns`.
+ *
+ * This is a dynamic approximation. Real Verse resolves an operator
+ * overload statically, by declared parameter types. This runtime
+ * has no static type information at this point, so it picks the
+ * first user overload it finds instead of matching parameter types.
+ */
+export function dispatchBinary(
+  op: string,
+  left: unknown,
+  right: unknown,
+  userFns: readonly ((l: unknown, r: unknown) => unknown)[]
+): unknown {
+  const bothNumbers =
+    (typeof left === "bigint" && typeof right === "bigint") ||
+    (typeof left === "number" && typeof right === "number");
+  if (bothNumbers) {
+    return applyBuiltinArith(op, left as number | bigint, right as number | bigint);
+  }
+  if (Array.isArray(left) && Array.isArray(right) && op === "+") {
+    return [...left, ...right];
+  }
+  if (userFns.length > 0) {
+    return (userFns[0] as (l: unknown, r: unknown) => unknown)(left, right);
+  }
+  return applyBuiltinArith(op, left as number | bigint, right as number | bigint);
+}
+
+/**
+ * Dispatches a unary prefix operator that a user program can extend
+ * with `prefix'<sym>'(...)`. The runtime negates directly when the
+ * operand is a built-in `int` or `float`. Otherwise it calls the
+ * first user-defined overload given in `userFns`.
+ */
+export function dispatchUnary(
+  op: string,
+  operand: unknown,
+  userFns: readonly ((v: unknown) => unknown)[]
+): unknown {
+  if (typeof operand === "bigint" || typeof operand === "number") {
+    return op === "-" ? -(operand as number | bigint) : operand;
+  }
+  if (userFns.length > 0) {
+    return (userFns[0] as (v: unknown) => unknown)(operand);
+  }
+  return op === "-" ? -(operand as number) : operand;
+}
+
+/**
+ * Reads a member off a value, for `Target.Name`. When the member is
+ * a function, such as a class method, this binds it to `target`
+ * first. That keeps `Self` correct when a caller later invokes the
+ * member as a plain function value, for example `Apply(X.F, Y)`.
+ */
+export function bindMethod(target: unknown, name: string): unknown {
+  const value = (target as Record<string, unknown>)[name];
+  if (typeof value === "function") {
+    return value.bind(target);
+  }
+  return value;
+}
+
+/**
  * Gives the length of a container's `.Length` member, as a Verse
  * `int`. Works for an array, a string, and a `VMap`.
  */

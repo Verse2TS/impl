@@ -242,6 +242,15 @@ class Parser {
     }
   }
 
+  /** Reports whether the first token after any run of `Newline` tokens has kind `kind`. */
+  private nextNonNewlineIs(kind: TokenKind): boolean {
+    let offset = 0;
+    while (this.checkAt(offset, "Newline")) {
+      offset += 1;
+    }
+    return this.checkAt(offset, kind);
+  }
+
   private canStartExpr(): boolean {
     return !EXPR_STOP_KINDS.has(this.current().kind);
   }
@@ -441,7 +450,7 @@ class Parser {
           if (!after) {
             return false;
           }
-          if (requireTypedParam && !hasTypedParam) {
+          if (!hasTypedParam) {
             // An empty, untyped parameter list, such as `Suspend()`.
             // This only reads as a nested definition when a return
             // type follows, possibly after an effect list, such as
@@ -462,7 +471,16 @@ class Parser {
               scan += 1; // Greater
             }
             const afterEffects = this.tokens[scan];
-            return !!afterEffects && afterEffects.kind === "Colon";
+            if (!afterEffects || afterEffects.kind !== "Colon") {
+              return requireTypedParam ? false : afterEffects?.kind === "Equals";
+            }
+            // A real return-type colon carries a type on the same
+            // line, for example `Suspend()<suspends>:false`. A
+            // trailing colon block on a call, for example
+            // `Foo():` followed by an indented block, has no type
+            // token there; it is a call, not a definition.
+            const afterColon = this.tokens[scan + 1];
+            return !!afterColon && afterColon.kind !== "BlockStart" && afterColon.kind !== "Newline";
           }
           if (requireTypedParam) {
             // A nested definition must carry an explicit return type
@@ -1860,6 +1878,17 @@ class Parser {
 
   /** Parses the shared class/struct/interface member body. */
   private parseMemberBody(): Expr[] {
+    if (this.check("Newline") && this.nextNonNewlineIs("LBrace")) {
+      // The brace form of a class/struct/interface body may place
+      // the opening brace on its own line, for example:
+      //   class
+      //   {
+      //       ...
+      //   }
+      // A newline before the brace is not a body on its own; skip
+      // it so the brace check below finds the brace.
+      this.skipNewlines();
+    }
     if (this.check("Colon")) {
       this.advance();
       if (this.check("BlockStart")) {
