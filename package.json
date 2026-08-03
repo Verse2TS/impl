@@ -1,0 +1,14 @@
+{
+  "name": "verse-typescript",
+  "version": "0.1.0",
+  "description": "A transpiler that reads Verse source code and writes TypeScript code.",
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "sweep": "bun tools/sweep.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.6.0"
+  }
+}

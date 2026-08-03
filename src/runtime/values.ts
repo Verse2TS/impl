@@ -1,0 +1,394 @@
+// Verse value types and structural equality.
+//
+// Verse `=` is a fallible comparison. The runtime models it as a
+// function that gives a Computation: one result (the left operand)
+// when the values are equal, and no result otherwise.
+
+import type { Computation } from "./computation.ts";
+
+/** A Verse `int`. It has arbitrary precision, so the runtime uses `bigint`. */
+export type VInt = bigint;
+
+/** A Verse `float`. */
+export type VFloat = number;
+
+/** A Verse `logic`. */
+export type VLogic = boolean;
+
+/** A Verse `char`. The runtime uses a one-character string. */
+export type VChar = string;
+
+/** Converts a string into a Verse string: an array of `char`. */
+export function stringToChars(text: string): VChar[] {
+  return Array.from(text);
+}
+
+/** Converts a Verse string back into a plain string. */
+export function charsToString(chars: VChar[]): string {
+  return chars.join("");
+}
+
+/** A Verse `tuple`: an ordered, fixed-size group of values. */
+export class VTuple {
+  readonly items: readonly unknown[];
+
+  constructor(items: readonly unknown[]) {
+    this.items = items;
+  }
+}
+
+/** Builds a Verse `tuple` from its elements. */
+export function vtuple(...items: unknown[]): VTuple {
+  return new VTuple(items);
+}
+
+/**
+ * Builds one enum member value. `enumName` and `memberName` together
+ * identify the value, so two calls with the same names give
+ * structurally equal values, and calls for different enums or
+ * different members never compare equal (chapter 09).
+ */
+export function enumValue(enumName: string, memberName: string): unknown {
+  return { __verseEnum: enumName, __verseMember: memberName };
+}
+
+/** A Verse `option`: either a value, or empty. */
+export type VOption<T> = { readonly tag: "some"; readonly value: T } | { readonly tag: "none" };
+
+/** Wraps a value in a non-empty Verse `option`. */
+export function some<T>(value: T): VOption<T> {
+  return { tag: "some", value };
+}
+
+/** Gives an empty Verse `option`. */
+export function none<T>(): VOption<T> {
+  return { tag: "none" };
+}
+
+/**
+ * Gives one result (the value) for a non-empty option, and no result
+ * for an empty option. This models the `?` query operator.
+ */
+export function* unwrapOption<T>(option: VOption<T>): Computation<T> {
+  if (option.tag === "some") {
+    yield option.value;
+  }
+}
+
+/**
+ * Tells whether `value` is a plain data object: a struct instance, an
+ * enum value, or a `VOption`. These are all emitted as object
+ * literals, so they share the same prototype as `{}`.
+ */
+function isPlainDataObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value) || value instanceof VTuple || value instanceof VMap) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Compares two values structurally. A float `NaN` never equals
+ * anything, not even another `NaN`. Arrays compare element by
+ * element, in order. Tuples compare the same way. A struct or an
+ * enum value compares field by field: this gives Verse's
+ * value-type equality (chapter 09). Maps are not compared here; use
+ * `VMap.get` for structural key lookup.
+ */
+export function structuralEquals(left: unknown, right: unknown): boolean {
+  if (typeof left === "number" || typeof right === "number") {
+    if (typeof left !== "number" || typeof right !== "number") {
+      return false;
+    }
+    if (Number.isNaN(left) || Number.isNaN(right)) {
+      return false;
+    }
+    return left === right;
+  }
+
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) {
+      return false;
+    }
+    return left.every((item, index) => structuralEquals(item, right[index]));
+  }
+
+  if (left instanceof VTuple && right instanceof VTuple) {
+    return structuralEquals(left.items, right.items);
+  }
+
+  if (left instanceof VMap && right instanceof VMap) {
+    const leftEntries = left.entries();
+    const rightEntries = right.entries();
+    if (leftEntries.length !== rightEntries.length) {
+      return false;
+    }
+    return leftEntries.every(([key, value]) => {
+      const match = rightEntries.find(([rightKey]) => structuralEquals(key, rightKey));
+      return match !== undefined && structuralEquals(value, match[1]);
+    });
+  }
+
+  if (isPlainDataObject(left) && isPlainDataObject(right)) {
+    const leftKeys = Object.keys(left).sort();
+    const rightKeys = Object.keys(right).sort();
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (let i = 0; i < leftKeys.length; i += 1) {
+      if (leftKeys[i] !== rightKeys[i]) return false;
+    }
+    return leftKeys.every((key) => structuralEquals(left[key], right[key]));
+  }
+
+  return left === right;
+}
+
+/**
+ * Applies a dynamic class cast, `C[e]`. Gives one result (the value)
+ * when the value is an instance of `ctor` or one of its subclasses.
+ * Gives no result otherwise.
+ */
+export function* classCast<T>(ctor: new (...args: never[]) => T, value: unknown): Computation<T> {
+  if (value instanceof ctor) {
+    yield value;
+  }
+}
+
+/**
+ * Adds two Verse values. Concatenates two arrays. Otherwise uses the
+ * plain arithmetic `+` operator, for numbers and strings.
+ */
+export function vadd<T>(left: T, right: T): T {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return [...left, ...right] as T;
+  }
+  return ((left as unknown as number) + (right as unknown as number)) as unknown as T;
+}
+
+/**
+ * Gives the length of a container's `.Length` member, as a Verse
+ * `int`. Works for an array, a string, and a `VMap`.
+ */
+export function containerLength(value: unknown): bigint {
+  if (Array.isArray(value)) {
+    return BigInt(value.length);
+  }
+  if (typeof value === "string") {
+    return BigInt(value.length);
+  }
+  if (value instanceof VMap) {
+    return BigInt(value.Length);
+  }
+  throw new Error("runtime: .Length is not supported for this value");
+}
+
+/**
+ * Finds the index of the first array element structurally equal to
+ * `target`. Gives no result when no element matches.
+ */
+export function* arrayFind<T>(arr: T[], target: T): Computation<bigint> {
+  for (let i = 0; i < arr.length; i += 1) {
+    if (structuralEquals(arr[i], target)) {
+      yield BigInt(i);
+      return;
+    }
+  }
+}
+
+/**
+ * Inserts `items` into `arr` at `index`. Gives no result when
+ * `index` falls outside `0..arr.Length`.
+ */
+export function* arrayInsert<T>(arr: T[], index: bigint, items: T[]): Computation<T[]> {
+  const i = Number(index);
+  if (i < 0 || i > arr.length) {
+    return;
+  }
+  yield [...arr.slice(0, i), ...items, ...arr.slice(i)];
+}
+
+/**
+ * Removes the elements of `container` between `start` and `end`
+ * (`end` excluded). Gives no result when the range is invalid. Works
+ * for an array or a string.
+ */
+export function* containerRemove<T>(
+  container: T[] | string,
+  start: bigint,
+  end: bigint
+): Computation<T[] | string> {
+  const s = Number(start);
+  const e = Number(end);
+  if (s < 0 || e < s || e > container.length) {
+    return;
+  }
+  if (typeof container === "string") {
+    yield (container.slice(0, s) + container.slice(e)) as T[] | string;
+    return;
+  }
+  yield [...container.slice(0, s), ...container.slice(e)];
+}
+
+/**
+ * Removes the array element at `index`. Gives no result when
+ * `index` falls outside `0..arr.Length-1`.
+ */
+export function* arrayRemoveElement<T>(arr: T[], index: bigint): Computation<T[]> {
+  const i = Number(index);
+  if (i < 0 || i >= arr.length) {
+    return;
+  }
+  yield [...arr.slice(0, i), ...arr.slice(i + 1)];
+}
+
+/**
+ * Removes the first array element structurally equal to `target`.
+ * Gives no result when no element matches.
+ */
+export function* arrayRemoveFirstElement<T>(arr: T[], target: T): Computation<T[]> {
+  const i = arr.findIndex((item) => structuralEquals(item, target));
+  if (i === -1) {
+    return;
+  }
+  yield [...arr.slice(0, i), ...arr.slice(i + 1)];
+}
+
+/** Removes every array element structurally equal to `target`. Always succeeds. */
+export function arrayRemoveAllElements<T>(arr: T[], target: T): T[] {
+  return arr.filter((item) => !structuralEquals(item, target));
+}
+
+/**
+ * Replaces the array element at `index` with `value`. Gives no
+ * result when `index` falls outside `0..arr.Length-1`.
+ */
+export function* arrayReplaceElement<T>(arr: T[], index: bigint, value: T): Computation<T[]> {
+  const i = Number(index);
+  if (i < 0 || i >= arr.length) {
+    return;
+  }
+  const result = [...arr];
+  result[i] = value;
+  yield result;
+}
+
+/**
+ * Replaces the first array element structurally equal to `target`
+ * with `value`. Gives no result when no element matches.
+ */
+export function* arrayReplaceFirstElement<T>(arr: T[], target: T, value: T): Computation<T[]> {
+  const i = arr.findIndex((item) => structuralEquals(item, target));
+  if (i === -1) {
+    return;
+  }
+  const result = [...arr];
+  result[i] = value;
+  yield result;
+}
+
+/** Replaces every array element structurally equal to `target` with `value`. Always succeeds. */
+export function arrayReplaceAllElements<T>(arr: T[], target: T, value: T): T[] {
+  return arr.map((item) => (structuralEquals(item, target) ? value : item));
+}
+
+/**
+ * Replaces every occurrence of the subsequence `pattern` in `arr`
+ * with `replacement`. Always succeeds. Scans left to right, and does
+ * not rescan a just-inserted replacement.
+ */
+export function arrayReplaceAll<T>(arr: T[], pattern: T[], replacement: T[]): T[] {
+  if (pattern.length === 0) {
+    return [...arr];
+  }
+  const result: T[] = [];
+  let i = 0;
+  while (i < arr.length) {
+    const window = arr.slice(i, i + pattern.length);
+    if (window.length === pattern.length && window.every((item, j) => structuralEquals(item, pattern[j]))) {
+      result.push(...replacement);
+      i += pattern.length;
+    } else {
+      result.push(arr[i] as T);
+      i += 1;
+    }
+  }
+  return result;
+}
+
+/**
+ * Compares two values structurally. Gives `left` when they are equal.
+ * Gives nothing when they are not equal.
+ */
+export function* veq<T>(left: T, right: T): Computation<T> {
+  if (structuralEquals(left, right)) {
+    yield left;
+  }
+}
+
+/** Tells whether `value` looks like a `VOption` object. */
+function isOptionLike(value: unknown): value is VOption<unknown> {
+  return typeof value === "object" && value !== null && "tag" in value;
+}
+
+/**
+ * Applies the Verse `?` query operator to `value`. Gives no result for
+ * `false`. Gives no result for an empty `VOption`. Gives the wrapped
+ * value for a non-empty `VOption`. Gives `value` itself otherwise.
+ */
+export function* query<T>(value: T | false | VOption<T>): Computation<T> {
+  if (value === false) {
+    return;
+  }
+  if (isOptionLike(value)) {
+    if (value.tag === "some") {
+      yield value.value as T;
+    }
+    return;
+  }
+  yield value as T;
+}
+
+/**
+ * A Verse `map`. It keeps entries in insertion order, and it looks up
+ * keys by structural equality, not by reference.
+ */
+export class VMap<K, V> {
+  #entries: Array<[K, V]>;
+
+  constructor(entries: ReadonlyArray<readonly [K, V]>) {
+    // A map keeps unique keys. A later entry overwrites an earlier
+    // one with the same key, but keeps the earlier entry's position.
+    const deduped: Array<[K, V]> = [];
+    for (const [key, value] of entries) {
+      const existingIndex = deduped.findIndex(([k]) => structuralEquals(k, key));
+      if (existingIndex === -1) {
+        deduped.push([key, value]);
+      } else {
+        deduped[existingIndex] = [key, value];
+      }
+    }
+    this.#entries = deduped;
+  }
+
+  /** Gives the number of unique keys in the map. */
+  get Length(): number {
+    return this.#entries.length;
+  }
+
+  /** Gives the `[key, value]` pairs, in insertion order. */
+  entries(): Array<[K, V]> {
+    return this.#entries.map(([key, value]) => [key, value]);
+  }
+
+  /**
+   * Gives one result (the value) when a structurally equal key
+   * exists, and no result otherwise.
+   */
+  *get(key: K): Computation<V> {
+    for (const [entryKey, entryValue] of this.#entries) {
+      if (structuralEquals(entryKey, key)) {
+        yield entryValue;
+        return;
+      }
+    }
+  }
+}

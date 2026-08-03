@@ -1,0 +1,497 @@
+// The Verse lexer. It turns source text into a flat token stream.
+//
+// The lexer resolves indentation into synthetic `BlockStart`,
+// `BlockEnd`, and `Newline` tokens. It strips comments as trivia.
+// It splits interpolated strings into `StringPart`,
+// `InterpolationStart`, and `InterpolationEnd` tokens around the
+// ordinary tokens of each embedded expression.
+//
+// See `docs/ROADMAP.md` milestone M1 and the tests in `test/lexer/`
+// for the exact contract this module must satisfy.
+
+import { KEYWORDS, type Token, type TokenKind } from "./token.ts";
+
+/** Two-character operators, checked before any one-character operator. */
+const TWO_CHAR_OPERATORS: ReadonlyArray<[string, TokenKind]> = [
+  [":=", "ColonEquals"],
+  ["<>", "NotEquals"],
+  ["<=", "LessEquals"],
+  [">=", "GreaterEquals"],
+  ["+=", "PlusEquals"],
+  ["-=", "MinusEquals"],
+  ["*=", "StarEquals"],
+  ["/=", "SlashEquals"],
+  ["->", "Arrow"],
+  ["=>", "FatArrow"],
+  ["..", "DotDot"],
+];
+
+/** One-character operators and punctuation marks. */
+const ONE_CHAR_OPERATORS: Readonly<Record<string, TokenKind>> = {
+  ":": "Colon",
+  "=": "Equals",
+  "<": "Less",
+  ">": "Greater",
+  "+": "Plus",
+  "-": "Minus",
+  "*": "Star",
+  "/": "Slash",
+  "?": "Question",
+  "^": "Caret",
+  ".": "Dot",
+  ",": "Comma",
+  ";": "Semicolon",
+  "(": "LParen",
+  ")": "RParen",
+  "[": "LBracket",
+  "]": "RBracket",
+  "{": "LBrace",
+  "}": "RBrace",
+};
+
+/** Bracket kinds that open a group and suspend indentation tracking. */
+const OPEN_BRACKETS: ReadonlySet<TokenKind> = new Set([
+  "LParen",
+  "LBracket",
+  "LBrace",
+]);
+
+/** Bracket kinds that close a group. */
+const CLOSE_BRACKETS: ReadonlySet<TokenKind> = new Set([
+  "RParen",
+  "RBracket",
+  "RBrace",
+]);
+
+function isDigit(char: string | undefined): boolean {
+  return char !== undefined && char >= "0" && char <= "9";
+}
+
+function isHexDigit(char: string | undefined): boolean {
+  return (
+    isDigit(char) ||
+    (char !== undefined && char >= "a" && char <= "f") ||
+    (char !== undefined && char >= "A" && char <= "F")
+  );
+}
+
+function isIdentifierStart(char: string | undefined): boolean {
+  return (
+    char !== undefined &&
+    ((char >= "a" && char <= "z") ||
+      (char >= "A" && char <= "Z") ||
+      char === "_")
+  );
+}
+
+function isIdentifierPart(char: string | undefined): boolean {
+  return isIdentifierStart(char) || isDigit(char);
+}
+
+/**
+ * Scans a Verse source string and produces its token stream.
+ *
+ * @param source The full Verse source text.
+ * @returns The tokens, ending with one `EOF` token.
+ */
+export function tokenize(source: string): Token[] {
+  const tokens: Token[] = [];
+  const length = source.length;
+
+  let pos = 0;
+  let line = 1;
+  let column = 1;
+
+  // The bracket depth counts open `(`, `[`, `{` minus closed ones.
+  // Indentation tracking is active only while this is zero.
+  let bracketDepth = 0;
+
+  // The indentation stack. It starts empty; the first real line of
+  // input sets the baseline width.
+  let indentStack: number[] = [0];
+  let baselineSet = false;
+
+  // True when the next real token starts a physical line and must
+  // be compared against the indentation stack. Blank lines and
+  // comment-only lines leave this flag untouched, so they do not
+  // affect the indentation stack.
+  let atLineStart = true;
+
+  function current(): string | undefined {
+    return pos < length ? source[pos] : undefined;
+  }
+
+  function peek(offset: number): string | undefined {
+    const index = pos + offset;
+    return index < length ? source[index] : undefined;
+  }
+
+  function advance(): void {
+    const char = source[pos];
+    pos += 1;
+    if (char === "\n") {
+      line += 1;
+      column = 1;
+    } else {
+      column += 1;
+    }
+  }
+
+  function push(kind: TokenKind, text: string, startLine: number, startColumn: number): void {
+    tokens.push({ kind, text, line: startLine, column: startColumn });
+    if (OPEN_BRACKETS.has(kind)) {
+      bracketDepth += 1;
+    } else if (CLOSE_BRACKETS.has(kind)) {
+      bracketDepth -= 1;
+    }
+  }
+
+  /** Skips a `#` line comment. It does not consume the newline. */
+  function skipLineComment(): void {
+    while (pos < length && current() !== "\n") {
+      advance();
+    }
+  }
+
+  /** Skips a `<# ... #>` block comment. Block comments nest. */
+  function skipBlockComment(): void {
+    advance(); // "<"
+    advance(); // "#"
+    let depth = 1;
+    while (pos < length && depth > 0) {
+      if (current() === "<" && peek(1) === "#") {
+        advance();
+        advance();
+        depth += 1;
+      } else if (current() === "#" && peek(1) === ">") {
+        advance();
+        advance();
+        depth -= 1;
+      } else {
+        advance();
+      }
+    }
+  }
+
+  /** Scans a number literal: an integer, a hex integer, or a float. */
+  function scanNumber(): void {
+    const startLine = line;
+    const startColumn = column;
+    const start = pos;
+    let isFloat = false;
+
+    if (current() === "0" && (peek(1) === "x" || peek(1) === "X")) {
+      advance();
+      advance();
+      while (isHexDigit(current())) {
+        advance();
+      }
+    } else {
+      while (isDigit(current())) {
+        advance();
+      }
+      if (current() === "." && isDigit(peek(1))) {
+        isFloat = true;
+        advance();
+        while (isDigit(current())) {
+          advance();
+        }
+      }
+      if (current() === "e" || current() === "E") {
+        const signOffset = peek(1) === "+" || peek(1) === "-" ? 2 : 1;
+        if (isDigit(peek(signOffset))) {
+          isFloat = true;
+          advance();
+          if (current() === "+" || current() === "-") {
+            advance();
+          }
+          while (isDigit(current())) {
+            advance();
+          }
+        }
+      }
+      if (
+        current() === "f" &&
+        (peek(1) === "6" || peek(1) === "3") &&
+        (peek(2) === "4" || peek(2) === "2")
+      ) {
+        isFloat = true;
+        advance();
+        advance();
+        advance();
+      }
+    }
+
+    const text = source.slice(start, pos);
+    push(isFloat ? "Float" : "Int", text, startLine, startColumn);
+  }
+
+  /** Scans a `'...'` char literal. Escapes stay raw, not decoded. */
+  function scanChar(): void {
+    const startLine = line;
+    const startColumn = column;
+    advance(); // opening quote
+    const contentStart = pos;
+    while (pos < length && current() !== "'") {
+      if (current() === "\\") {
+        advance();
+        if (pos < length) {
+          advance();
+        }
+      } else {
+        advance();
+      }
+    }
+    const text = source.slice(contentStart, pos);
+    if (pos < length) {
+      advance(); // closing quote
+    }
+    push("Char", text, startLine, startColumn);
+  }
+
+  /**
+   * Scans a `"..."` string literal.
+   *
+   * A plain string with no `{...}` interpolation produces one
+   * `String` token. A string with interpolation produces a
+   * `StringPart` / `InterpolationStart` / ... / `InterpolationEnd`
+   * / `StringPart` sequence, one `StringPart` before and after each
+   * interpolated expression.
+   */
+  function scanString(): void {
+    const startLine = line;
+    const startColumn = column;
+    advance(); // opening quote
+
+    let hasInterpolation = false;
+
+    for (;;) {
+      const fragmentLine = line;
+      const fragmentColumn = column;
+      const fragmentStart = pos;
+
+      while (pos < length && current() !== '"' && current() !== "{") {
+        if (current() === "\\") {
+          advance();
+          if (pos < length) {
+            advance();
+          }
+        } else {
+          advance();
+        }
+      }
+      const fragmentText = source.slice(fragmentStart, pos);
+
+      if (current() === "{") {
+        hasInterpolation = true;
+        push("StringPart", fragmentText, fragmentLine, fragmentColumn);
+        const braceLine = line;
+        const braceColumn = column;
+        tokens.push({
+          kind: "InterpolationStart",
+          text: "{",
+          line: braceLine,
+          column: braceColumn,
+        });
+        advance(); // "{"
+        scanInterpolationBody();
+        continue;
+      }
+
+      // Reached the closing quote, or ran out of input.
+      if (hasInterpolation) {
+        push("StringPart", fragmentText, fragmentLine, fragmentColumn);
+      } else {
+        push("String", fragmentText, startLine, startColumn);
+      }
+      if (pos < length) {
+        advance(); // closing quote
+      }
+      break;
+    }
+  }
+
+  /**
+   * Scans the tokens inside a `{expr}` interpolation, up to and
+   * including the matching closing brace. The closing brace becomes
+   * an `InterpolationEnd` token, not an `RBrace` token.
+   */
+  function scanInterpolationBody(): void {
+    let depth = 1;
+    while (pos < length && depth > 0) {
+      const char = current();
+      if (char === " " || char === "\t" || char === "\n" || char === "\r") {
+        advance();
+        continue;
+      }
+      if (char === "#") {
+        skipLineComment();
+        continue;
+      }
+      if (char === "<" && peek(1) === "#") {
+        skipBlockComment();
+        continue;
+      }
+      if (char === "}") {
+        depth -= 1;
+        const endLine = line;
+        const endColumn = column;
+        advance();
+        if (depth === 0) {
+          tokens.push({
+            kind: "InterpolationEnd",
+            text: "}",
+            line: endLine,
+            column: endColumn,
+          });
+        } else {
+          push("RBrace", "}", endLine, endColumn);
+        }
+        continue;
+      }
+      if (char === "{") {
+        depth += 1;
+        const startLine = line;
+        const startColumn = column;
+        advance();
+        push("LBrace", "{", startLine, startColumn);
+        continue;
+      }
+      scanOneToken();
+    }
+  }
+
+  /** Scans an identifier or a keyword. */
+  function scanIdentifier(): void {
+    const startLine = line;
+    const startColumn = column;
+    const start = pos;
+    while (isIdentifierPart(current())) {
+      advance();
+    }
+    const text = source.slice(start, pos);
+    push(KEYWORDS.has(text) ? "Keyword" : "Identifier", text, startLine, startColumn);
+  }
+
+  /** Scans an operator or a punctuation mark, using maximal munch. */
+  function scanOperator(): void {
+    const startLine = line;
+    const startColumn = column;
+    const twoChar = source.slice(pos, pos + 2);
+    for (const [text, kind] of TWO_CHAR_OPERATORS) {
+      if (twoChar === text) {
+        advance();
+        advance();
+        push(kind, text, startLine, startColumn);
+        return;
+      }
+    }
+    const oneChar = current();
+    if (oneChar !== undefined && oneChar in ONE_CHAR_OPERATORS) {
+      const kind = ONE_CHAR_OPERATORS[oneChar] as TokenKind;
+      advance();
+      push(kind, oneChar, startLine, startColumn);
+      return;
+    }
+    // An unrecognized character. Skip it so the lexer always makes
+    // progress. This should not happen for well-formed Verse source.
+    advance();
+  }
+
+  /** Scans exactly one non-trivia token at the current position. */
+  function scanOneToken(): void {
+    const char = current();
+    if (isDigit(char)) {
+      scanNumber();
+    } else if (char === "'") {
+      scanChar();
+    } else if (char === '"') {
+      scanString();
+    } else if (isIdentifierStart(char)) {
+      scanIdentifier();
+    } else {
+      scanOperator();
+    }
+  }
+
+  for (;;) {
+    if (pos >= length) {
+      break;
+    }
+    const char = current();
+
+    if (char === " " || char === "\t" || char === "\r") {
+      advance();
+      continue;
+    }
+
+    if (char === "\n") {
+      advance();
+      if (bracketDepth === 0) {
+        atLineStart = true;
+      }
+      continue;
+    }
+
+    if (char === "#") {
+      skipLineComment();
+      continue;
+    }
+
+    if (char === "<" && peek(1) === "#") {
+      skipBlockComment();
+      continue;
+    }
+
+    // Reached real content. Compare indentation if this is the
+    // start of a physical line at bracket depth 0.
+    if (bracketDepth === 0 && atLineStart) {
+      const width = column - 1;
+      atLineStart = false;
+      const tokenLine = line;
+      const tokenColumn = column;
+      if (!baselineSet) {
+        baselineSet = true;
+        indentStack = [width];
+      } else {
+        const top = indentStack[indentStack.length - 1] ?? 0;
+        if (width > top) {
+          indentStack.push(width);
+          tokens.push({
+            kind: "BlockStart",
+            text: "",
+            line: tokenLine,
+            column: tokenColumn,
+          });
+        } else if (width === top) {
+          tokens.push({
+            kind: "Newline",
+            text: "",
+            line: tokenLine,
+            column: tokenColumn,
+          });
+        } else {
+          while (indentStack.length > 0 && (indentStack[indentStack.length - 1] ?? 0) > width) {
+            indentStack.pop();
+            tokens.push({
+              kind: "BlockEnd",
+              text: "",
+              line: tokenLine,
+              column: tokenColumn,
+            });
+          }
+        }
+      }
+    }
+
+    scanOneToken();
+  }
+
+  while (indentStack.length > 1) {
+    indentStack.pop();
+    tokens.push({ kind: "BlockEnd", text: "", line, column });
+  }
+  tokens.push({ kind: "EOF", text: "", line, column });
+
+  return tokens;
+}

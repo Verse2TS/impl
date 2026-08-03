@@ -1,0 +1,1463 @@
+// The TypeScript code emitter.
+//
+// This module walks a checked Verse AST and writes a TypeScript
+// module. The module imports the runtime and models Verse failure
+// with `Computation` values. See `docs/ARCHITECTURE.md` for the
+// overall design.
+//
+// Emission strategy: every Verse expression compiles to a TypeScript
+// expression that gives a `Computation` (a generator). Callers that
+// need a plain value take the first result with `.next().value`.
+// This keeps one uniform rule for every expression kind.
+
+import type {
+  Arg,
+  BinaryExpr,
+  CallExpr,
+  DefinitionExpr,
+  Expr,
+  FieldDecl,
+  ForExpr,
+  FunctionDef,
+  Identifier,
+  IfExpr,
+  LoopExpr,
+  MemberExpr,
+  Pos,
+  Program,
+  SetExpr,
+  UnaryExpr,
+} from "../parser/index.ts";
+
+/** One registered top-level function and its effect flags. */
+interface FunctionInfo {
+  decides: boolean;
+  /** True when the function has the `<suspends>` effect. */
+  suspends: boolean;
+}
+
+/** One registered struct type: its fields, in declaration order. */
+interface StructInfo {
+  fields: { name: string; default: Expr | null }[];
+}
+
+/** One field of a registered class type. */
+interface ClassFieldInfo {
+  name: string;
+  default: Expr | null;
+  mutable: boolean;
+}
+
+/** One registered class type: its base, its fields, and its methods. */
+interface ClassInfo {
+  /** The name of the base class, when the base is a real class (not an interface). */
+  baseName: string | null;
+  /** Fields declared directly in this class, not counting inherited fields. */
+  ownFields: ClassFieldInfo[];
+  /** Every field, own and inherited, in base-to-derived order. */
+  mergedFields: ClassFieldInfo[];
+  /** Methods declared directly in this class. */
+  ownMethods: FunctionDef[];
+  /** Every method name, own and inherited, mapped to its `<decides>` flag. */
+  mergedMethods: Map<string, { decides: boolean }>;
+}
+
+/** The class context active while emitting one method body. */
+interface CurrentClassContext {
+  /** Every field visible inside the method, mapped to its mutability. */
+  fields: Map<string, { mutable: boolean }>;
+  /** Every method visible inside the method, mapped to its `<decides>` flag. */
+  methods: Map<string, { decides: boolean }>;
+}
+
+/**
+ * Emits a TypeScript module for one Verse program. Tracks which
+ * names are mutable (`var`) cells, and which top-level functions
+ * have the `<decides>` effect.
+ */
+class Emitter {
+  /** Names declared with `var`. These read and write through a `Cell`. */
+  private readonly cellNames = new Set<string>();
+
+  /** Top-level function definitions, keyed by name. */
+  private readonly functions = new Map<string, FunctionInfo>();
+
+  /** Top-level struct definitions, keyed by name. */
+  private readonly structs = new Map<string, StructInfo>();
+
+  /** Top-level enum definitions, keyed by name, giving their member names. */
+  private readonly enums = new Map<string, string[]>();
+
+  /** Top-level class definitions, keyed by name. */
+  private readonly classes = new Map<string, ClassInfo>();
+
+  /**
+   * Names of parametric definitions, such as `Pair` in
+   * `Pair(t:type) := class { ... }`. A call to one of these names
+   * passes type arguments. The emitter erases the arguments; it
+   * treats a bare call as the plain name.
+   */
+  private readonly parametricNames = new Set<string>();
+
+  /**
+   * True while emitting an arm of `sync`, `race`, `rush`, or
+   * `branch`. A `return` inside an arm compiles to a thrown
+   * `rt.ReturnSignal`, so it unwinds to the enclosing function
+   * rather than only the arm's own closure.
+   */
+  private inArm = false;
+
+  /** Interface names. Interfaces emit no runtime code. */
+  private readonly interfaceNames = new Set<string>();
+
+  /** The class context active while emitting the current method body, or `null` outside a method. */
+  private currentClass: CurrentClassContext | null = null;
+
+  /** A counter for generated unique names. */
+  private freshCounter = 0;
+
+  /** Gives a unique TypeScript identifier for internal use. */
+  private fresh(prefix: string): string {
+    this.freshCounter += 1;
+    return `__${prefix}${this.freshCounter}`;
+  }
+
+  /** Registers every top-level function, struct, and enum, so uses can resolve forward. */
+  private registerFunctions(program: Program): void {
+    for (const item of program.body) {
+      if (item.kind === "VarDeclExpr") {
+        // Pre-register top-level `var` cells before any function
+        // body emits, so a function declared before its `var`, in
+        // source order, still reads it through a `Cell`.
+        this.cellNames.add(item.name);
+      }
+      if (item.kind === "FunctionDef") {
+        this.functions.set(item.name, {
+          decides: item.effects.includes("decides"),
+          suspends: item.effects.includes("suspends"),
+        });
+      } else if (item.kind === "DefinitionExpr" && item.value.kind === "StructDecl") {
+        const fields = (item.value.members as Expr[])
+          .filter((m): m is FieldDecl => m.kind === "FieldDecl")
+          .map((f) => ({ name: f.name, default: f.default }));
+        this.structs.set(item.name, { fields });
+      } else if (item.kind === "DefinitionExpr" && item.value.kind === "EnumDecl") {
+        this.enums.set(item.name, item.value.values);
+      }
+      if (
+        item.kind === "DefinitionExpr" &&
+        (item.value.kind === "StructDecl" ||
+          item.value.kind === "ClassDecl" ||
+          item.value.kind === "InterfaceDecl") &&
+        (item.typeParams?.length ?? 0) > 0
+      ) {
+        this.parametricNames.add(item.name);
+      }
+    }
+    this.registerClasses(program);
+  }
+
+  /** Registers every top-level class and interface, resolving inherited fields and methods. */
+  private registerClasses(program: Program): void {
+    interface RawClass {
+      isInterface: boolean;
+      baseIdent: string | null;
+      fields: FieldDecl[];
+      methods: FunctionDef[];
+    }
+    const raw = new Map<string, RawClass>();
+    for (const item of program.body) {
+      if (item.kind !== "DefinitionExpr") continue;
+      if (item.value.kind === "ClassDecl" || item.value.kind === "InterfaceDecl") {
+        const decl = item.value;
+        const baseExpr = decl.kind === "ClassDecl" ? decl.base : null;
+        const baseIdent = baseExpr !== null && baseExpr.kind === "Identifier" ? baseExpr.name : null;
+        const fields = decl.members.filter((m): m is FieldDecl => m.kind === "FieldDecl");
+        const methods = decl.members.filter((m): m is FunctionDef => m.kind === "FunctionDef");
+        raw.set(item.name, { isInterface: decl.kind === "InterfaceDecl", baseIdent, fields, methods });
+        if (decl.kind === "InterfaceDecl") this.interfaceNames.add(item.name);
+      }
+    }
+
+    const fieldsCache = new Map<string, ClassFieldInfo[]>();
+    const mergedFieldsOf = (name: string): ClassFieldInfo[] => {
+      const cached = fieldsCache.get(name);
+      if (cached !== undefined) return cached;
+      const r = raw.get(name);
+      if (r === undefined) return [];
+      let fields: ClassFieldInfo[] = [];
+      if (r.baseIdent !== null && raw.has(r.baseIdent) && !(raw.get(r.baseIdent) as RawClass).isInterface) {
+        fields = [...mergedFieldsOf(r.baseIdent)];
+      }
+      fields = [...fields, ...r.fields.map((f) => ({ name: f.name, default: f.default, mutable: f.mutable }))];
+      fieldsCache.set(name, fields);
+      return fields;
+    };
+
+    const methodsCache = new Map<string, Map<string, { decides: boolean }>>();
+    const mergedMethodsOf = (name: string): Map<string, { decides: boolean }> => {
+      const cached = methodsCache.get(name);
+      if (cached !== undefined) return cached;
+      const r = raw.get(name);
+      if (r === undefined) return new Map();
+      let methods = new Map<string, { decides: boolean }>();
+      if (r.baseIdent !== null && raw.has(r.baseIdent) && !(raw.get(r.baseIdent) as RawClass).isInterface) {
+        methods = new Map(mergedMethodsOf(r.baseIdent));
+      }
+      for (const m of r.methods) methods.set(m.name, { decides: m.effects.includes("decides") });
+      methodsCache.set(name, methods);
+      return methods;
+    };
+
+    for (const [name, r] of raw) {
+      if (r.isInterface) continue;
+      const baseName =
+        r.baseIdent !== null && raw.has(r.baseIdent) && !(raw.get(r.baseIdent) as RawClass).isInterface
+          ? r.baseIdent
+          : null;
+      this.classes.set(name, {
+        baseName,
+        ownFields: r.fields.map((f) => ({ name: f.name, default: f.default, mutable: f.mutable })),
+        mergedFields: mergedFieldsOf(name),
+        ownMethods: r.methods,
+        mergedMethods: mergedMethodsOf(name),
+      });
+    }
+  }
+
+  /** Emits the full module for `program`. */
+  emitProgram(program: Program): string {
+    this.registerFunctions(program);
+
+    const functionDecls: string[] = [];
+    const suspendsNames: string[] = [];
+    const otherItems: Expr[] = [];
+    for (const item of program.body) {
+      if (item.kind === "FunctionDef") {
+        functionDecls.push(this.emitFunctionDef(item));
+        if (item.effects.includes("suspends")) suspendsNames.push(item.name);
+      } else if (
+        item.kind === "DefinitionExpr" &&
+        (item.value.kind === "StructDecl" ||
+          item.value.kind === "EnumDecl" ||
+          item.value.kind === "ClassDecl" ||
+          item.value.kind === "InterfaceDecl")
+      ) {
+        // A struct, enum, class, or interface definition is a
+        // compile-time declaration. Its metadata is already captured
+        // by `registerFunctions`. Class bodies emit separately,
+        // below, in base-before-derived order.
+      } else {
+        otherItems.push(item);
+      }
+    }
+
+    const classDecls = this.emitClassDecls();
+    const topLevelCode = this.emitTopLevelSequence(otherItems);
+
+    const lines: string[] = [];
+    lines.push('import * as rt from "../runtime/index.ts";');
+    lines.push("");
+    for (const decl of functionDecls) {
+      lines.push(decl);
+      lines.push("");
+    }
+    for (const decl of classDecls) {
+      lines.push(decl);
+      lines.push("");
+    }
+    lines.push("// Top-level statements run at module scope, so a function");
+    lines.push("// defined anywhere in the module can see a top-level `var`");
+    lines.push("// or a top-level constant.");
+    lines.push("let __mainResult: unknown;");
+    lines.push(topLevelCode);
+    lines.push("");
+    lines.push("export function main(): unknown {");
+    lines.push("  return __mainResult;");
+    lines.push("}");
+    lines.push("");
+    if (suspendsNames.length > 0) {
+      lines.push("// Exported so a test driver can run one <suspends> function");
+      lines.push("// directly, through the scheduler, without going through main().");
+      lines.push(`export { ${suspendsNames.join(", ")} };`);
+      lines.push("");
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * Emits every registered class, in base-before-derived order. A
+   * derived class's `extends` clause needs its base class already
+   * declared.
+   */
+  private emitClassDecls(): string[] {
+    const order: string[] = [];
+    const visited = new Set<string>();
+    const visit = (name: string): void => {
+      if (visited.has(name)) return;
+      visited.add(name);
+      const info = this.classes.get(name);
+      if (info === undefined) return;
+      if (info.baseName !== null) visit(info.baseName);
+      order.push(name);
+    };
+    for (const name of this.classes.keys()) visit(name);
+    return order.map((name) => this.emitClassDecl(name, this.classes.get(name) as ClassInfo));
+  }
+
+  /** Emits one class as a real TypeScript class. Every instance carries identity, not structural, equality. */
+  private emitClassDecl(name: string, info: ClassInfo): string {
+    const extendsClause = info.baseName !== null ? ` extends ${info.baseName}` : "";
+    const inner: string[] = [];
+    for (const field of info.ownFields) {
+      inner.push(`${field.name};`);
+    }
+    const ctorLines: string[] = [];
+    if (info.baseName !== null) ctorLines.push("super(fields);");
+    for (const field of info.ownFields) {
+      ctorLines.push(`this.${field.name} = fields.${field.name};`);
+    }
+    inner.push(`constructor(fields) {\n${indent(ctorLines.join("\n"), 1)}\n}`);
+
+    const fieldMap = new Map(info.mergedFields.map((f) => [f.name, { mutable: f.mutable }]));
+    const previousClass = this.currentClass;
+    this.currentClass = { fields: fieldMap, methods: info.mergedMethods };
+    for (const method of info.ownMethods) {
+      inner.push(this.emitMethod(method));
+    }
+    this.currentClass = previousClass;
+
+    return `class ${name}${extendsClause} {\n${indent(inner.join("\n\n"), 1)}\n}`;
+  }
+
+  // --- Function definitions --------------------------------------------
+
+  private emitFunctionDef(fn: FunctionDef): string {
+    const params = fn.params.map((p) => p.name).join(", ");
+    if (fn.effects.includes("suspends")) {
+      return this.emitSuspendsFunction(fn, params);
+    }
+    if (fn.effects.includes("decides")) {
+      return this.emitDecidesFunction(fn, params);
+    }
+    return this.emitPlainFunction(fn, params);
+  }
+
+  /** Emits one class method. Field reads and `Self` compile relative to `this`. */
+  private emitMethod(fn: FunctionDef): string {
+    const params = fn.params.map((p) => p.name).join(", ");
+    if (fn.effects.includes("decides")) {
+      return this.emitDecidesMethod(fn, params);
+    }
+    return this.emitPlainMethod(fn, params);
+  }
+
+  /** Emits a `<decides>` method. It returns a `Computation` directly, as a generator method. */
+  private emitDecidesMethod(fn: FunctionDef, params: string): string {
+    if (fn.body === null) {
+      return `*${fn.name}(${params}) {}`;
+    }
+    const clauses = clausesOf(fn.body);
+    const names = definitionNamesIn(clauses);
+    const declares = names.map((n) => `let ${n};`).join("\n");
+    const chain = clauses
+      .map((clause, i) => this.emitClauseStatement(clause, i === clauses.length - 1))
+      .join("\n");
+    const lines: string[] = ["const $self = this;"];
+    if (declares) {
+      lines.push(declares);
+    }
+    lines.push("yield* rt.transact(function* () {");
+    lines.push(indent(chain, 1));
+    lines.push("});");
+    return `*${fn.name}(${params}) {\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+  /** Emits a plain (non-`<decides>`) method. It returns a plain value. */
+  private emitPlainMethod(fn: FunctionDef, params: string): string {
+    if (fn.body === null) {
+      return `${fn.name}(${params}) { return undefined; }`;
+    }
+    const stmts = statementsOf(fn.body);
+    const { body: bodyLines, defers } = this.emitFunctionBodyStatements(stmts);
+    let inner = "const $self = this;\n" + bodyLines.join("\n");
+    if (defers.length > 0) {
+      const finallyLines = [...defers].reverse().map((d) => this.emitDiscardStatement(d));
+      inner =
+        "try {\n" +
+        indent(inner, 1) +
+        "\n} finally {\n" +
+        indent(finallyLines.join("\n"), 1) +
+        "\n}";
+    }
+    return `${fn.name}(${params}) {\n${indent(inner, 1)}\n}`;
+  }
+
+  /** Emits a `<decides>` function. It returns a `Computation` directly. */
+  private emitDecidesFunction(fn: FunctionDef, params: string): string {
+    if (fn.body === null) {
+      return `function* ${fn.name}(${params}) {}`;
+    }
+    const clauses = clausesOf(fn.body);
+    const names = definitionNamesIn(clauses);
+    const declares = names.map((n) => `let ${n};`).join("\n");
+    const chain = clauses
+      .map((clause, i) => this.emitClauseStatement(clause, i === clauses.length - 1))
+      .join("\n");
+    const lines: string[] = [];
+    if (declares) {
+      lines.push(declares);
+    }
+    lines.push("yield* rt.transact(function* () {");
+    lines.push(indent(chain, 1));
+    lines.push("});");
+    return `function* ${fn.name}(${params}) {\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+  /**
+   * Emits a `<suspends>` function. It compiles to an `async
+   * function`. It takes one extra parameter, `$token`, its
+   * cancellation token, and one local array, `$branches`, that
+   * collects tokens started with `branch:`. The function cancels
+   * every branch token when it exits, however it exits.
+   */
+  private emitSuspendsFunction(fn: FunctionDef, params: string): string {
+    const allParams = params.length > 0 ? `${params}, $token` : "$token";
+    if (fn.body === null) {
+      return `async function ${fn.name}(${allParams}) { return undefined; }`;
+    }
+    const stmts = statementsOf(fn.body);
+    const { body: bodyLines, defers } = this.emitFunctionBodyStatements(stmts);
+    let inner = bodyLines.join("\n");
+    if (defers.length > 0) {
+      const finallyLines = [...defers].reverse().map((d) => this.emitDiscardStatement(d));
+      inner =
+        "try {\n" +
+        indent(inner, 1) +
+        "\n} finally {\n" +
+        indent(finallyLines.join("\n"), 1) +
+        "\n}";
+    }
+    const wrapped =
+      "const $branches = [];\n" +
+      "try {\n" +
+      indent(inner, 1) +
+      "\n} catch ($e) {\n" +
+      indent('if ($e instanceof rt.ReturnSignal) return $e.value;\nthrow $e;', 1) +
+      "\n} finally {\n" +
+      indent("for (const $t of $branches) $t.cancel();", 1) +
+      "\n}";
+    return `async function ${fn.name}(${allParams}) {\n${indent(wrapped, 1)}\n}`;
+  }
+
+  /** Emits a plain (non-`<decides>`) function. It returns a plain value. */
+  private emitPlainFunction(fn: FunctionDef, params: string): string {
+    if (fn.body === null) {
+      return `function ${fn.name}(${params}) { return undefined; }`;
+    }
+    const stmts = statementsOf(fn.body);
+    const { body: bodyLines, defers } = this.emitFunctionBodyStatements(stmts);
+    let inner = bodyLines.join("\n");
+    if (defers.length > 0) {
+      const finallyLines = [...defers].reverse().map((d) => this.emitDiscardStatement(d));
+      inner =
+        "try {\n" +
+        indent(inner, 1) +
+        "\n} finally {\n" +
+        indent(finallyLines.join("\n"), 1) +
+        "\n}";
+    }
+    return `function ${fn.name}(${params}) {\n${indent(inner, 1)}\n}`;
+  }
+
+  /**
+   * Emits the statements of a plain function or `main`. Gives the
+   * body lines and any `defer` bodies, collected for a `finally`
+   * block placed by the caller.
+   */
+  private emitFunctionBodyStatements(stmts: Expr[]): { body: string[]; defers: Expr[] } {
+    const defers: Expr[] = [];
+    const lines: string[] = [];
+    for (let i = 0; i < stmts.length; i += 1) {
+      const stmt = stmts[i] as Expr;
+      const isLast = i === stmts.length - 1;
+      if (!isLast) {
+        lines.push(...this.emitStatement(stmt, defers));
+        continue;
+      }
+      lines.push(...this.emitFinalStatement(stmt, defers));
+    }
+    if (stmts.length === 0) {
+      lines.push("return undefined;");
+    }
+    return { body: lines, defers };
+  }
+
+  /**
+   * Emits the top-level statements at module scope (not inside a
+   * function). The last statement's value goes into `__mainResult`
+   * instead of a `return`, so a top-level `var` or constant stays a
+   * true module-scope binding, visible to every emitted function.
+   */
+  private emitTopLevelSequence(stmts: Expr[]): string {
+    const defers: Expr[] = [];
+    const lines: string[] = [];
+    for (let i = 0; i < stmts.length; i += 1) {
+      const stmt = stmts[i] as Expr;
+      const isLast = i === stmts.length - 1;
+      if (!isLast) {
+        lines.push(...this.emitStatement(stmt, defers));
+        continue;
+      }
+      lines.push(...this.emitFinalTopLevelStatement(stmt, defers));
+    }
+    if (defers.length === 0) {
+      return lines.join("\n");
+    }
+    const finallyLines = [...defers].reverse().map((d) => this.emitDiscardStatement(d));
+    return (
+      "try {\n" +
+      indent(lines.join("\n"), 1) +
+      "\n} finally {\n" +
+      indent(finallyLines.join("\n"), 1) +
+      "\n}"
+    );
+  }
+
+  /** Emits the final top-level statement. It assigns `__mainResult`. */
+  private emitFinalTopLevelStatement(expr: Expr, defers: Expr[]): string[] {
+    switch (expr.kind) {
+      case "DefinitionExpr":
+        return [`const ${expr.name} = ${this.headExpr(expr.value)};`, `__mainResult = ${expr.name};`];
+      case "VarDeclExpr":
+        this.cellNames.add(expr.name);
+        return [
+          `const ${expr.name} = new rt.Cell(${this.headExpr(expr.value)});`,
+          `__mainResult = ${expr.name}.value;`,
+        ];
+      case "SetExpr":
+        return [this.emitSetStatement(expr), "__mainResult = undefined;"];
+      case "DeferExpr":
+        defers.push(expr.body);
+        return ["__mainResult = undefined;"];
+      case "ForExpr":
+        return [this.emitForStatement(expr), "__mainResult = undefined;"];
+      case "LoopExpr":
+        return [this.emitLoopStatement(expr), "__mainResult = undefined;"];
+      case "BreakExpr":
+        return ["rt.throwBreak();"];
+      case "AssertExpr":
+        return [this.emitAssertStatement(expr), "__mainResult = undefined;"];
+      default:
+        return [`__mainResult = ${this.headExpr(expr)};`];
+    }
+  }
+
+  // --- Statements (executed for effect, not for their value) -----------
+
+  /** Emits one non-final statement. Defer bodies are collected, not emitted. */
+  private emitStatement(expr: Expr, defers: Expr[]): string[] {
+    switch (expr.kind) {
+      case "DefinitionExpr":
+        return [`const ${expr.name} = ${this.headExpr(expr.value)};`];
+      case "VarDeclExpr":
+        this.cellNames.add(expr.name);
+        return [`const ${expr.name} = new rt.Cell(${this.headExpr(expr.value)});`];
+      case "SetExpr":
+        return [this.emitSetStatement(expr)];
+      case "DeferExpr":
+        defers.push(expr.body);
+        return [];
+      case "ReturnExpr":
+        return [
+          this.inArm
+            ? `throw new rt.ReturnSignal(${expr.value ? this.headExpr(expr.value) : "undefined"});`
+            : `return ${expr.value ? this.headExpr(expr.value) : "undefined"};`,
+        ];
+      case "ForExpr":
+        return [this.emitForStatement(expr)];
+      case "LoopExpr":
+        return [this.emitLoopStatement(expr)];
+      case "BreakExpr":
+        return ["rt.throwBreak();"];
+      case "AssertExpr":
+        return [this.emitAssertStatement(expr)];
+      case "IfExpr":
+        return [this.emitIfStatement(expr, false, defers)];
+      default:
+        return [`${this.headExpr(expr)};`];
+    }
+  }
+
+  /** Emits an `assert{...}` check as a statement. */
+  private emitAssertStatement(expr: Extract<Expr, { kind: "AssertExpr" }>): string {
+    const clauses = clausesOf(expr.body);
+    const names = definitionNamesIn(clauses);
+    const declares = names.map((n) => `let ${n};`).join("\n");
+    const chain = clauses
+      .map((clause, i) => this.emitClauseStatement(clause, i === clauses.length - 1))
+      .join("\n");
+    const resultVar = this.fresh("a");
+    const lines: string[] = [];
+    if (declares) {
+      lines.push(declares);
+    }
+    lines.push(`const ${resultVar} = (rt.transact(function* () {`);
+    lines.push(indent(chain, 1));
+    lines.push("})).next();");
+    lines.push(`rt.verseAssert(!${resultVar}.done, ${expr.pos.line});`);
+    return `{\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+  /**
+   * Emits an `assert_runtime_error{...}` check as a statement. The
+   * body must compile, but it must throw or fail at run time. The
+   * check passes when the body throws a JavaScript error.
+   */
+  private emitAssertRuntimeErrorStatement(body: Expr, pos: Pos): string {
+    const clauses = clausesOf(body);
+    const names = definitionNamesIn(clauses);
+    const declares = names.map((n) => `let ${n};`).join("\n");
+    const chain = clauses
+      .map((clause, i) => this.emitClauseStatement(clause, i === clauses.length - 1))
+      .join("\n");
+    const threwVar = this.fresh("t");
+    const lines: string[] = [];
+    if (declares) {
+      lines.push(declares);
+    }
+    lines.push(`let ${threwVar} = false;`);
+    lines.push("try {");
+    lines.push(indent(`(rt.transact(function* () {`, 1));
+    lines.push(indent(chain, 2));
+    lines.push(indent("})).next();", 1));
+    lines.push(`} catch (e) { ${threwVar} = true; }`);
+    lines.push(`rt.verseAssert(${threwVar}, ${pos.line});`);
+    return `{\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+
+  /** Emits a statement that runs only for its side effect (a `defer` body). */
+  private emitDiscardStatement(expr: Expr): string {
+    const throwaway: Expr[] = [];
+    const lines = this.emitStatement(expr, throwaway);
+    return lines.join("\n") || "// (no effect)";
+  }
+
+  /** Emits the final statement of a body. It becomes the `return` value. */
+  private emitFinalStatement(expr: Expr, defers: Expr[]): string[] {
+    switch (expr.kind) {
+      case "DefinitionExpr": {
+        const tmp = this.fresh("v");
+        return [
+          `const ${tmp} = ${this.headExpr(expr.value)};`,
+          `const ${expr.name} = ${tmp};`,
+          `return ${expr.name};`,
+        ];
+      }
+      case "VarDeclExpr":
+        this.cellNames.add(expr.name);
+        return [
+          `const ${expr.name} = new rt.Cell(${this.headExpr(expr.value)});`,
+          `return ${expr.name}.value;`,
+        ];
+      case "SetExpr":
+        return [this.emitSetStatement(expr), "return undefined;"];
+      case "ReturnExpr":
+        return [
+          this.inArm
+            ? `throw new rt.ReturnSignal(${expr.value ? this.headExpr(expr.value) : "undefined"});`
+            : `return ${expr.value ? this.headExpr(expr.value) : "undefined"};`,
+        ];
+      case "DeferExpr":
+        defers.push(expr.body);
+        return ["return undefined;"];
+      case "ForExpr":
+        return [this.emitForStatement(expr), "return undefined;"];
+      case "LoopExpr":
+        return [this.emitLoopStatement(expr), "return undefined;"];
+      case "BreakExpr":
+        return ["rt.throwBreak();"];
+      case "AssertExpr":
+        return [this.emitAssertStatement(expr), "return undefined;"];
+      case "IfExpr":
+        return [this.emitIfStatement(expr, true, defers)];
+      default:
+        return [`return ${this.headExpr(expr)};`];
+    }
+  }
+
+  /** Emits a `set` assignment. Its target must be a plain identifier. */
+  private emitSetStatement(expr: SetExpr): string {
+    if (expr.target.kind === "MemberExpr") {
+      return this.emitFieldSetStatement(this.headExpr(expr.target.target), expr.target.name, expr);
+    }
+    if (expr.target.kind !== "Identifier") {
+      throw new Error("emit: only a plain identifier or a field is supported as a set target");
+    }
+    const name = expr.target.name;
+    if (this.currentClass?.fields.has(name)) {
+      return this.emitFieldSetStatement("$self", name, expr);
+    }
+    const rhs = this.headExpr(expr.value);
+    switch (expr.op) {
+      case "=":
+        return `${name}.set(${rhs});`;
+      case "+=":
+        return `${name}.set(rt.vadd(${name}.value, (${rhs})));`;
+      case "-=":
+        return `${name}.set(${name}.value - (${rhs}));`;
+      case "*=":
+        return `${name}.set(${name}.value * (${rhs}));`;
+      case "/=":
+        return `${name}.set(${name}.value / (${rhs}));`;
+      default:
+        throw new Error(`emit: unknown set operator "${expr.op}"`);
+    }
+  }
+
+  /**
+   * Emits a `set` on a class field, `owner.field`. Field writes go
+   * through `rt.setField`, so a rollback inside a failed context
+   * restores the field's old value.
+   */
+  private emitFieldSetStatement(owner: string, field: string, expr: SetExpr): string {
+    const rhs = this.headExpr(expr.value);
+    const current = `(${owner}).${field}`;
+    switch (expr.op) {
+      case "=":
+        return `rt.setField(${owner}, "${field}", ${rhs});`;
+      case "+=":
+        return `rt.setField(${owner}, "${field}", rt.vadd(${current}, (${rhs})));`;
+      case "-=":
+        return `rt.setField(${owner}, "${field}", ${current} - (${rhs}));`;
+      case "*=":
+        return `rt.setField(${owner}, "${field}", ${current} * (${rhs}));`;
+      case "/=":
+        return `rt.setField(${owner}, "${field}", ${current} / (${rhs}));`;
+      default:
+        throw new Error(`emit: unknown set operator "${expr.op}"`);
+    }
+  }
+
+  /**
+   * Emits a `for` used as an expression. Verse collects each
+   * iteration's last value into an array. This builds the array
+   * inside an immediately-invoked function, then wraps it in a
+   * one-value `Computation`.
+   */
+  private emitForComp(expr: ForExpr): string {
+    let iterable: string;
+    if (expr.source.kind === "RangeExpr") {
+      iterable = `rt.range(${this.headExpr(expr.source.from)}, ${this.headExpr(expr.source.to)})`;
+    } else {
+      iterable = this.headExpr(expr.source);
+    }
+    const binder = expr.binder ?? this.fresh("item");
+    const arrName = this.fresh("arr");
+    const lines: string[] = [`const ${arrName} = [];`];
+    lines.push(`for (const ${binder} of ${iterable}) {`);
+    const inner: string[] = [];
+    for (const filter of expr.filters) {
+      const tmp = this.fresh("f");
+      inner.push(`const ${tmp} = (${this.emitComp(filter)}).next();`);
+      inner.push(`if (${tmp}.done) { continue; }`);
+    }
+    const bodyStmts = statementsOf(expr.body);
+    const throwaway: Expr[] = [];
+    for (let i = 0; i < bodyStmts.length - 1; i += 1) {
+      inner.push(...this.emitStatement(bodyStmts[i]!, throwaway));
+    }
+    const last = bodyStmts[bodyStmts.length - 1];
+    if (last) {
+      inner.push(`${arrName}.push(${this.headExpr(last)});`);
+    }
+    lines.push(indent(inner.join("\n"), 1));
+    lines.push("}");
+    lines.push(`return ${arrName};`);
+    return `rt.one((function () {\n${indent(lines.join("\n"), 1)}\n})())`;
+  }
+
+  /** Emits a `for` loop as an imperative TypeScript `for...of` loop. */
+  private emitForStatement(expr: ForExpr): string {
+    let iterable: string;
+    if (expr.source.kind === "RangeExpr") {
+      iterable = `rt.range(${this.headExpr(expr.source.from)}, ${this.headExpr(expr.source.to)})`;
+    } else {
+      iterable = this.headExpr(expr.source);
+    }
+    const binder = expr.binder ?? this.fresh("item");
+    const lines: string[] = [];
+    lines.push(`for (const ${binder} of ${iterable}) {`);
+    const inner: string[] = [];
+    for (const filter of expr.filters) {
+      const tmp = this.fresh("f");
+      inner.push(`const ${tmp} = (${this.emitComp(filter)}).next();`);
+      inner.push(`if (${tmp}.done) { continue; }`);
+    }
+    const bodyStmts = statementsOf(expr.body);
+    const throwaway: Expr[] = [];
+    for (const stmt of bodyStmts) {
+      inner.push(...this.emitStatement(stmt, throwaway));
+    }
+    lines.push(indent(inner.join("\n"), 1));
+    lines.push("}");
+    return lines.join("\n");
+  }
+
+  /** Emits `loop`/`break`. `break` throws; the loop catches the signal. */
+  private emitLoopStatement(expr: LoopExpr): string {
+    const bodyStmts = statementsOf(expr.body);
+    const throwaway: Expr[] = [];
+    const inner: string[] = [];
+    for (const stmt of bodyStmts) {
+      inner.push(...this.emitStatement(stmt, throwaway));
+    }
+    const lines: string[] = [];
+    lines.push("for (;;) {");
+    lines.push(indent("try {", 1));
+    lines.push(indent(inner.join("\n"), 2));
+    lines.push(indent("} catch (e) {", 1));
+    lines.push(indent("if (e instanceof rt.BreakSignal) { break; }", 2));
+    lines.push(indent("throw e;", 2));
+    lines.push(indent("}", 1));
+    lines.push("}");
+    return lines.join("\n");
+  }
+
+  /** Emits one clause of a failure-context chain (an `if` condition or a
+   * `<decides>` function body). Every clause must succeed. The last
+   * clause's value becomes the chain's result. */
+  private emitClauseStatement(clause: Expr, isLast: boolean): string {
+    if (clause.kind === "ReturnExpr") {
+      // A `return` inside a failure-context chain always ends the
+      // chain: it yields the returned value on success, or fails the
+      // whole chain on failure. Later clauses, if any, never run.
+      const tmp = this.fresh("c");
+      const valueExpr = clause.value ? this.emitComp(clause.value) : "rt.one(undefined)";
+      const lines = [
+        `const ${tmp} = (${valueExpr}).next();`,
+        `if (${tmp}.done) { return; }`,
+        `yield ${tmp}.value;`,
+        "return;",
+      ];
+      return `{\n${indent(lines.join("\n"), 1)}\n}`;
+    }
+    if (clause.kind === "DefinitionExpr") {
+      const tmp = this.fresh("c");
+      const lines = [
+        `const ${tmp} = (${this.emitComp(clause.value)}).next();`,
+        `if (${tmp}.done) { return; }`,
+        `${clause.name} = ${tmp}.value;`,
+      ];
+      if (isLast) {
+        lines.push(`yield ${tmp}.value;`);
+      }
+      return `{\n${indent(lines.join("\n"), 1)}\n}`;
+    }
+    if (clause.kind === "VarDeclExpr") {
+      this.cellNames.add(clause.name);
+      const tmp = this.fresh("c");
+      const lines = [
+        `const ${tmp} = (${this.emitComp(clause.value)}).next();`,
+        `if (${tmp}.done) { return; }`,
+        `${clause.name} = new rt.Cell(${tmp}.value);`,
+      ];
+      if (isLast) {
+        lines.push("yield undefined;");
+      }
+      return `{\n${indent(lines.join("\n"), 1)}\n}`;
+    }
+    if (clause.kind === "SetExpr") {
+      const lines = [this.emitSetStatement(clause)];
+      if (isLast) {
+        lines.push("yield undefined;");
+      }
+      return `{\n${indent(lines.join("\n"), 1)}\n}`;
+    }
+    const tmp = this.fresh("c");
+    const lines = [
+      `const ${tmp} = (${this.emitComp(clause)}).next();`,
+      `if (${tmp}.done) { return; }`,
+    ];
+    if (isLast) {
+      lines.push(`yield ${tmp}.value;`);
+    }
+    return `{\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+  // --- Expressions (compile to a `Computation`-giving TS expression) ---
+
+  /** Gives a plain-value TypeScript expression: the first result of `expr`. */
+  private headExpr(expr: Expr): string {
+    return `(${this.emitComp(expr)}).next().value`;
+  }
+
+  /** Compiles `expr` to a TypeScript expression that gives a `Computation`. */
+  private emitComp(expr: Expr): string {
+    switch (expr.kind) {
+      case "IntLiteral":
+        return `rt.one(${expr.value}n)`;
+      case "FloatLiteral":
+        return `rt.one(${jsFloatLiteral(expr.value)})`;
+      case "CharLiteral":
+        return `rt.one(${JSON.stringify(expr.value)})`;
+      case "LogicLiteral":
+        return `rt.one(${expr.value})`;
+      case "StringLiteral":
+        return this.emitStringLiteral(expr.parts);
+      case "PathLiteral":
+        return `rt.one(${JSON.stringify(expr.path)})`;
+      case "ArrayLiteral":
+        return `rt.one([${expr.elements.map((e) => this.headExpr(e)).join(", ")}])`;
+      case "MapLiteral":
+        return `rt.one(new rt.VMap([${expr.entries
+          .map((entry) => `[${this.headExpr(entry.key)}, ${this.headExpr(entry.value)}]`)
+          .join(", ")}]))`;
+      case "OptionLiteral":
+        return expr.value === null
+          ? "rt.one(rt.none())"
+          : `rt.one(rt.some(${this.headExpr(expr.value)}))`;
+      case "TupleExpr":
+        return `rt.one(rt.vtuple(${expr.elements.map((e) => this.headExpr(e)).join(", ")}))`;
+      case "Identifier":
+        return this.emitIdentifierComp(expr);
+      case "UnaryExpr":
+        return this.emitUnaryComp(expr);
+      case "PostfixExpr":
+        return `rt.query(${this.headExpr(expr.operand)})`;
+      case "BinaryExpr":
+        return this.emitBinaryComp(expr);
+      case "CallExpr":
+        return this.emitCallComp(expr);
+      case "MemberExpr":
+        return this.emitMemberComp(expr);
+      case "ArchetypeExpr":
+        return this.emitArchetypeComp(expr);
+      case "DefinitionExpr":
+        return this.emitDefinitionComp(expr);
+      case "SetExpr":
+        return `(function () { ${this.emitSetStatement(expr)} return rt.one(undefined); })()`;
+      case "VarDeclExpr":
+        this.cellNames.add(expr.name);
+        return `(function () { ${expr.name} = new rt.Cell(${this.headExpr(expr.value)}); return rt.one(undefined); })()`;
+      case "IfExpr":
+        return this.emitIfComp(expr);
+      case "Block":
+        return this.emitBlockComp(expr.body);
+      case "BreakExpr":
+        return "(function () { rt.throwBreak(); })()";
+      case "AssertExpr":
+        return `(function () { ${this.emitAssertStatement(expr)} return rt.one(undefined); })()`;
+      case "ReturnExpr":
+        throw new Error("emit: return is only supported directly inside a function body");
+      case "SyncExpr":
+        return `rt.one(await rt.sync([${expr.arms.map((a) => this.emitArm(a)).join(", ")}], $token))`;
+      case "RaceExpr":
+        return `rt.one(await rt.race([${expr.arms.map((a) => this.emitArm(a)).join(", ")}], $token))`;
+      case "RushExpr":
+        return `rt.one(await rt.rush([${expr.arms.map((a) => this.emitArm(a)).join(", ")}], $token))`;
+      case "BranchExpr":
+        return (
+          `rt.one((function () { ` +
+          expr.arms.map((a) => `rt.branch(${this.emitArm(a)}, $token, $branches);`).join(" ") +
+          ` return undefined; })())`
+        );
+      case "SpawnExpr":
+        return `rt.one(rt.spawn(${this.emitArm(expr.body)}))`;
+      case "ForExpr":
+        return this.emitForComp(expr);
+      default:
+        throw new Error(`emit: expression kind "${expr.kind}" is not supported`);
+    }
+  }
+
+  /**
+   * Emits one arm of a concurrency expression, or a `spawn` body, as
+   * an async arrow function that takes its own cancellation token.
+   * A `return` inside the arm throws `rt.ReturnSignal`, so it exits
+   * the enclosing function, not just this arrow function.
+   */
+  private emitArm(body: Expr): string {
+    const wasInArm = this.inArm;
+    this.inArm = true;
+    const stmts = statementsOf(body);
+    const { body: bodyLines, defers } = this.emitFunctionBodyStatements(stmts);
+    this.inArm = wasInArm;
+    let inner = bodyLines.join("\n");
+    if (defers.length > 0) {
+      const finallyLines = [...defers].reverse().map((d) => this.emitDiscardStatement(d));
+      inner =
+        "try {\n" +
+        indent(inner, 1) +
+        "\n} finally {\n" +
+        indent(finallyLines.join("\n"), 1) +
+        "\n}";
+    }
+    return `(async ($token) => {\n${indent(inner, 1)}\n})`;
+  }
+
+  /**
+   * Emits a member access. `E.A` on a known enum name gives the
+   * enum member value directly; every other member access reads a
+   * field off the target's runtime value.
+   */
+  private emitMemberComp(expr: MemberExpr): string {
+    if (expr.target.kind === "Identifier" && this.enums.has(expr.target.name)) {
+      return `rt.one(rt.enumValue(${JSON.stringify(expr.target.name)}, ${JSON.stringify(expr.name)}))`;
+    }
+    if (expr.name === "Length") {
+      return `rt.one(rt.containerLength(${this.headExpr(expr.target)}))`;
+    }
+    return `rt.one((${this.headExpr(expr.target)}).${expr.name})`;
+  }
+
+  /**
+   * Emits a struct or class archetype construction. Each field takes
+   * the value given in the archetype, or its declared default when
+   * the archetype omits it. Analysis already checked that every
+   * field without a default is given. A class instantiates as a real
+   * TypeScript class instance, giving it identity equality. A struct
+   * instantiates as a plain object, giving it structural equality.
+   */
+  private emitArchetypeComp(expr: Extract<Expr, { kind: "ArchetypeExpr" }>): string {
+    // A parametric type instantiation, such as `Pair(int, string)`,
+    // names its class or interface with a call. The transpiler
+    // erases the type arguments; it reads the class name from the
+    // call's callee.
+    const typeName =
+      expr.type.kind === "Identifier"
+        ? expr.type.name
+        : expr.type.kind === "CallExpr" && expr.type.callee.kind === "Identifier"
+          ? expr.type.callee.name
+          : null;
+    const classInfo = typeName !== null ? this.classes.get(typeName) : undefined;
+    if (classInfo !== undefined) {
+      const parts = classInfo.mergedFields.map((field) => {
+        const given = expr.fields.find((f) => f.name === field.name);
+        const valueExpr = given !== undefined ? given.value : field.default;
+        if (valueExpr === null) {
+          throw new Error(`emit: class field "${field.name}" has no value and no default`);
+        }
+        return `${field.name}: ${this.headExpr(valueExpr)}`;
+      });
+      return `rt.one(new ${typeName}({ ${parts.join(", ")} }))`;
+    }
+    const info = typeName !== null ? this.structs.get(typeName) : undefined;
+    if (info === undefined) {
+      throw new Error("emit: archetype construction is supported only for known struct or class types");
+    }
+    const parts = info.fields.map((field) => {
+      const given = expr.fields.find((f) => f.name === field.name);
+      const valueExpr = given !== undefined ? given.value : field.default;
+      if (valueExpr === null) {
+        throw new Error(`emit: struct field "${field.name}" has no value and no default`);
+      }
+      return `${field.name}: ${this.headExpr(valueExpr)}`;
+    });
+    return `rt.one({ ${parts.join(", ")} })`;
+  }
+
+  private emitStringLiteral(parts: (string | Expr)[]): string {
+    if (parts.every((p) => typeof p === "string")) {
+      return `rt.one(${JSON.stringify(parts.join(""))})`;
+    }
+    const pieces = parts.map((p) => (typeof p === "string" ? escapeTemplate(p) : `\${${this.headExpr(p)}}`));
+    return `rt.one(\`${pieces.join("")}\`)`;
+  }
+
+  private emitIdentifierComp(expr: Identifier): string {
+    if (expr.name === "Self" && this.currentClass !== null) {
+      return "rt.one($self)";
+    }
+    if (this.currentClass?.fields.has(expr.name)) {
+      return `rt.one($self.${expr.name})`;
+    }
+    if (this.cellNames.has(expr.name)) {
+      return `rt.one(${expr.name}.value)`;
+    }
+    return `rt.one(${expr.name})`;
+  }
+
+  private emitUnaryComp(expr: UnaryExpr): string {
+    if (expr.op === "not") {
+      return `rt.vnot(${this.emitComp(expr.operand)})`;
+    }
+    if (expr.op === "-") {
+      return `rt.one(-(${this.headExpr(expr.operand)}))`;
+    }
+    // Unary "+" is the identity for both int and float in Verse.
+    return `rt.one(${this.headExpr(expr.operand)})`;
+  }
+
+  private emitBinaryComp(expr: BinaryExpr): string {
+    const left = expr.left;
+    const right = expr.right;
+    switch (expr.op) {
+      case "+":
+        return `rt.one(rt.vadd(${this.headExpr(left)}, ${this.headExpr(right)}))`;
+      case "-":
+      case "*":
+      case "/":
+        return `rt.one((${this.headExpr(left)}) ${expr.op} (${this.headExpr(right)}))`;
+      case "=":
+        return `rt.veq(${this.headExpr(left)}, ${this.headExpr(right)})`;
+      case "<>":
+        return `rt.vne(${this.headExpr(left)}, ${this.headExpr(right)})`;
+      case "<":
+        return `rt.vlt(${this.headExpr(left)}, ${this.headExpr(right)})`;
+      case "<=":
+        return `rt.vle(${this.headExpr(left)}, ${this.headExpr(right)})`;
+      case ">":
+        return `rt.vgt(${this.headExpr(left)}, ${this.headExpr(right)})`;
+      case ">=":
+        return `rt.vge(${this.headExpr(left)}, ${this.headExpr(right)})`;
+      case "or":
+        return `rt.or(() => (${this.emitComp(left)}), () => (${this.emitComp(right)}))`;
+      case "and": {
+        const tmp = this.fresh("a");
+        return (
+          `(function () { const ${tmp} = (${this.emitComp(left)}).next(); ` +
+          `if (${tmp}.done) { return rt.fail(); } return ${this.emitComp(right)}; })()`
+        );
+      }
+      default:
+        throw new Error(`emit: binary operator "${expr.op}" is not supported`);
+    }
+  }
+
+  private emitCallComp(expr: CallExpr): string {
+    if (
+      expr.callee.kind === "Identifier" &&
+      (expr.callee.name === "assert_valid" || expr.callee.name === "assert_runtime_error") &&
+      expr.args.length > 0
+    ) {
+      const body = expr.args[expr.args.length - 1]!.value;
+      if (expr.callee.name === "assert_valid") {
+        const assertNode: Extract<Expr, { kind: "AssertExpr" }> = {
+          kind: "AssertExpr",
+          body,
+          pos: expr.pos,
+        };
+        return `(function () { ${this.emitAssertStatement(assertNode)} return rt.one(undefined); })()`;
+      }
+      return `(function () { ${this.emitAssertRuntimeErrorStatement(body, expr.pos)} return rt.one(undefined); })()`;
+    }
+    if (expr.callee.kind === "Identifier" && expr.callee.name === "Err") {
+      const message = expr.args[0] ? this.headExpr(expr.args[0].value) : `""`;
+      return `rt.one(rt.verseErr(${message}))`;
+    }
+    if (expr.callee.kind === "Identifier" && expr.callee.name === "Sleep") {
+      const firstArg = expr.args[0];
+      const seconds = firstArg ? this.headExpr(firstArg.value) : "0";
+      return `rt.one(await rt.sleep(${seconds}, $token))`;
+    }
+    if (expr.callee.kind === "Identifier" && expr.callee.name === "NextTick" && expr.args.length === 0) {
+      return `rt.one(await rt.nextTick($token))`;
+    }
+    if (expr.callee.kind === "Identifier" && expr.callee.isSuper && this.currentClass?.methods.has(expr.callee.name)) {
+      // `(super:)Method()` calls the base class's method directly,
+      // bypassing this class's override.
+      const methodInfo = this.currentClass.methods.get(expr.callee.name) as { decides: boolean };
+      const args = expr.args.map((a) => this.headExpr(a.value)).join(", ");
+      return methodInfo.decides
+        ? `super.${expr.callee.name}(${args})`
+        : `rt.one(super.${expr.callee.name}(${args}))`;
+    }
+    if (expr.callee.kind === "Identifier" && this.currentClass?.methods.has(expr.callee.name)) {
+      const methodInfo = this.currentClass.methods.get(expr.callee.name) as { decides: boolean };
+      const args = expr.args.map((a) => this.headExpr(a.value)).join(", ");
+      return methodInfo.decides
+        ? `($self).${expr.callee.name}(${args})`
+        : `rt.one(($self).${expr.callee.name}(${args}))`;
+    }
+    if (expr.callee.kind === "Identifier" && this.functions.has(expr.callee.name)) {
+      const info = this.functions.get(expr.callee.name) as FunctionInfo;
+      const args = expr.args.map((a) => this.headExpr(a.value)).join(", ");
+      if (info.suspends) {
+        const allArgs = args.length > 0 ? `${args}, $token` : "$token";
+        return `rt.one(await ${expr.callee.name}(${allArgs}))`;
+      }
+      if (info.decides) {
+        return `${expr.callee.name}(${args})`;
+      }
+      return `rt.one(${expr.callee.name}(${args}))`;
+    }
+    if (expr.callee.kind === "Identifier" && this.parametricNames.has(expr.callee.name) && !expr.bracket) {
+      // A bare call on a parametric name, such as `Pair(int, string)`,
+      // instantiates the generic type. The emitter erases the type
+      // arguments; it treats the call as the plain, shared name.
+      return `rt.one(${expr.callee.name})`;
+    }
+    if (expr.callee.kind === "Identifier" && this.classes.has(expr.callee.name)) {
+      // A call on a class name, `C[e]`, is a dynamic cast: it gives
+      // the value when it is an instance of `C`, and fails otherwise.
+      const firstArg = expr.args[0];
+      if (!firstArg) {
+        throw new Error("emit: a class cast requires exactly one argument");
+      }
+      return `rt.classCast(${expr.callee.name}, ${this.headExpr(firstArg.value)})`;
+    }
+    if (expr.callee.kind === "MemberExpr") {
+      const containerCall = this.emitContainerMethodComp(expr.callee, expr.args);
+      if (containerCall !== null) {
+        return containerCall;
+      }
+      if (expr.bracket && !this.isKnownMethodName(expr.callee.name)) {
+        // A bracket call after a member access, such as `D.A[0]`, is
+        // a fallible index into the field's value. It is not a
+        // method call, since no registered class declares a method
+        // with this name.
+        const container = this.headExpr(expr.callee);
+        const firstArg = expr.args[0];
+        if (!firstArg) {
+          throw new Error("emit: indexing requires exactly one argument");
+        }
+        return `rt.vindex(${container}, ${this.headExpr(firstArg.value)})`;
+      }
+      const methodName = expr.callee.name;
+      const targetExpr = this.headExpr(expr.callee.target);
+      const args = expr.args.map((a) => this.headExpr(a.value)).join(", ");
+      if (methodName === "Await") {
+        // `task(t).Await()` is a runtime suspension point: it
+        // suspends until the spawned task settles.
+        return `rt.one(await (${targetExpr}).Await())`;
+      }
+      const decides = this.methodDecides(methodName);
+      return decides
+        ? `(${targetExpr}).${methodName}(${args})`
+        : `rt.one((${targetExpr}).${methodName}(${args}))`;
+    }
+    // Not a known function: treat this call as a fallible index into an
+    // array, a tuple, or a map.
+    const container = this.headExpr(expr.callee);
+    const firstArg = expr.args[0];
+    if (!firstArg) {
+      throw new Error("emit: indexing requires exactly one argument");
+    }
+    return `rt.vindex(${container}, ${this.headExpr(firstArg.value)})`;
+  }
+
+  /**
+   * Emits a call to a documented array or string container method,
+   * for example `.Find[x]` or `.RemoveAllElements(x)`. Gives `null`
+   * when `member.name` names no known container method, so the
+   * caller can fall back to its own handling.
+   */
+  private emitContainerMethodComp(member: MemberExpr, callArgs: Arg[]): string | null {
+    const target = this.headExpr(member.target);
+    const args = callArgs.map((a) => this.headExpr(a.value));
+    switch (member.name) {
+      case "Find":
+        return `rt.arrayFind(${target}, ${args[0]})`;
+      case "Insert":
+        return `rt.arrayInsert(${target}, ${args[0]}, ${args[1]})`;
+      case "Remove":
+        return `rt.containerRemove(${target}, ${args[0]}, ${args[1]})`;
+      case "RemoveElement":
+        return `rt.arrayRemoveElement(${target}, ${args[0]})`;
+      case "RemoveFirstElement":
+        return `rt.arrayRemoveFirstElement(${target}, ${args[0]})`;
+      case "RemoveAllElements":
+        return `rt.one(rt.arrayRemoveAllElements(${target}, ${args[0]}))`;
+      case "ReplaceElement":
+        return `rt.arrayReplaceElement(${target}, ${args[0]}, ${args[1]})`;
+      case "ReplaceFirstElement":
+        return `rt.arrayReplaceFirstElement(${target}, ${args[0]}, ${args[1]})`;
+      case "ReplaceAllElements":
+        return `rt.one(rt.arrayReplaceAllElements(${target}, ${args[0]}, ${args[1]}))`;
+      case "ReplaceAll":
+        return `rt.one(rt.arrayReplaceAll(${target}, ${args[0]}, ${args[1]}))`;
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Tells whether a method name has the `<decides>` effect, checked
+   * across every registered class. Verse requires an override to
+   * keep the exact signature of the method it overrides, so one
+   * method name has one effect signature across a class hierarchy.
+   */
+  private methodDecides(methodName: string): boolean {
+    for (const info of this.classes.values()) {
+      const methodInfo = info.mergedMethods.get(methodName);
+      if (methodInfo !== undefined) return methodInfo.decides;
+    }
+    return false;
+  }
+
+  /** Tells whether any registered class declares a method with this name. */
+  private isKnownMethodName(methodName: string): boolean {
+    for (const info of this.classes.values()) {
+      if (info.mergedMethods.has(methodName)) return true;
+    }
+    return false;
+  }
+
+  private emitDefinitionComp(expr: DefinitionExpr): string {
+    const tmp = this.fresh("v");
+    return (
+      `(function () { const ${tmp} = ${this.headExpr(expr.value)}; ` +
+      `${expr.name} = ${tmp}; return rt.one(${tmp}); })()`
+    );
+  }
+
+  /** Emits a multi-statement `Block` used in value position. */
+  private emitBlockComp(stmts: Expr[]): string {
+    if (stmts.length === 0) {
+      return "rt.one(undefined)";
+    }
+    const throwaway: Expr[] = [];
+    const lines: string[] = [];
+    for (let i = 0; i < stmts.length - 1; i += 1) {
+      lines.push(...this.emitStatement(stmts[i] as Expr, throwaway));
+    }
+    const last = stmts[stmts.length - 1] as Expr;
+    const body =
+      lines.length > 0
+        ? `${lines.join("\n")}\nreturn ${this.emitComp(last)};`
+        : `return ${this.emitComp(last)};`;
+    return `(function () {\n${indent(body, 1)}\n})()`;
+  }
+
+  /**
+   * Emits an `if`/`then`/`else` used as a statement, not a value. This
+   * form supports `return` inside a branch, since it compiles to a
+   * genuine TypeScript `if`/`else`, not a value-giving closure.
+   */
+  private emitIfStatement(expr: IfExpr, isFinal: boolean, defers: Expr[]): string {
+    const clauses = clausesOf(expr.cond);
+    const names = definitionNamesIn(clauses);
+    const declares = names.map((n) => `let ${n};`).join("\n");
+    const chain = clauses
+      .map((clause, i) => this.emitClauseStatement(clause, i === clauses.length - 1))
+      .join("\n");
+    const resultVar = this.fresh("r");
+    const thenLines = this.emitStatementList(statementsOf(expr.then), isFinal, defers);
+
+    const lines: string[] = [];
+    if (declares) {
+      lines.push(declares);
+    }
+    lines.push(`const ${resultVar} = (rt.transact(function* () {`);
+    lines.push(indent(chain, 1));
+    lines.push("})).next();");
+    lines.push(`if (!${resultVar}.done) {`);
+    lines.push(indent(thenLines.join("\n"), 1));
+    if (expr.else !== null) {
+      const elseLines = this.emitStatementList(statementsOf(expr.else), isFinal, defers);
+      lines.push("} else {");
+      lines.push(indent(elseLines.join("\n"), 1));
+      lines.push("}");
+    } else {
+      lines.push("}");
+    }
+    return `{\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+  /**
+   * Emits a list of statements. Every statement but the last uses
+   * `emitStatement`. The last uses `emitFinalStatement` when
+   * `isFinal` is true, matching the caller's own position.
+   */
+  private emitStatementList(stmts: Expr[], isFinal: boolean, defers: Expr[]): string[] {
+    const lines: string[] = [];
+    for (let i = 0; i < stmts.length; i += 1) {
+      const stmt = stmts[i] as Expr;
+      const isLast = i === stmts.length - 1;
+      if (!isLast) {
+        lines.push(...this.emitStatement(stmt, defers));
+        continue;
+      }
+      lines.push(...(isFinal ? this.emitFinalStatement(stmt, defers) : this.emitStatement(stmt, defers)));
+    }
+    if (stmts.length === 0 && isFinal) {
+      lines.push("return undefined;");
+    }
+    return lines;
+  }
+
+  /**
+   * Emits an `if`/`then`/`else`. The condition runs inside a
+   * transaction, so a failed condition rolls back any `set` writes
+   * made while evaluating it. Names bound by `:=` clauses in the
+   * condition stay visible in the `then` branch.
+   */
+  private emitIfComp(expr: IfExpr): string {
+    const clauses = clausesOf(expr.cond);
+    const names = definitionNamesIn(clauses);
+    const declares = names.map((n) => `let ${n};`).join("\n");
+    const chain = clauses
+      .map((clause, i) => this.emitClauseStatement(clause, i === clauses.length - 1))
+      .join("\n");
+    const resultVar = this.fresh("r");
+    const thenExpr = this.emitComp(expr.then);
+    const elseExpr = expr.else ? this.emitComp(expr.else) : "rt.fail()";
+
+    const lines: string[] = [];
+    if (declares) {
+      lines.push(declares);
+    }
+    lines.push(`const ${resultVar} = (rt.transact(function* () {`);
+    lines.push(indent(chain, 1));
+    lines.push("})).next();");
+    lines.push(`if (!${resultVar}.done) { return ${thenExpr}; }`);
+    lines.push(`return ${elseExpr};`);
+
+    return `(function () {\n${indent(lines.join("\n"), 1)}\n})()`;
+  }
+}
+
+// --- Free helper functions ------------------------------------------
+
+/** Gives the clause list of a failure-context expression (an `if` condition
+ * or a `<decides>` body): the items of a `Block`, or a single-item list. */
+function clausesOf(expr: Expr): Expr[] {
+  return expr.kind === "Block" ? expr.body : [expr];
+}
+
+/** Gives the statement list of a block-shaped body: a `Block`'s items,
+ * or a single-item list. */
+function statementsOf(expr: Expr): Expr[] {
+  return expr.kind === "Block" ? expr.body : [expr];
+}
+
+/** Gives the names bound by top-level `DefinitionExpr` clauses. These
+ * need a `let` declaration outside the failure-context chain. */
+function definitionNamesIn(clauses: Expr[]): string[] {
+  const names: string[] = [];
+  for (const clause of clauses) {
+    if (clause.kind === "DefinitionExpr" || clause.kind === "VarDeclExpr") {
+      names.push(clause.name);
+    }
+  }
+  return names;
+}
+
+/** Indents every line of `text` by `depth` levels of two spaces. */
+function indent(text: string, depth: number): string {
+  const prefix = "  ".repeat(depth);
+  return text
+    .split("\n")
+    .map((line) => (line.length > 0 ? prefix + line : line))
+    .join("\n");
+}
+
+/** Formats a float value as a TypeScript number literal. */
+function jsFloatLiteral(value: number): string {
+  if (Number.isInteger(value)) {
+    return `${value}.0`;
+  }
+  return `${value}`;
+}
+
+/** Escapes text for use inside a TypeScript template literal. */
+function escapeTemplate(text: string): string {
+  return text.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+}
+
+/** Emits a full TypeScript module for `program`. */
+export function emitProgram(program: Program): string {
+  return new Emitter().emitProgram(program);
+}
