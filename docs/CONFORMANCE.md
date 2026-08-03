@@ -4,7 +4,7 @@ This report shows the transpiler's coverage of the Verse conformance
 fixtures under `reference/verse-book/Tests/`. The sweep tool
 generates this file. Do not edit it by hand.
 
-Generated at: 2026-08-03T02:32:54.840Z
+Generated at: 2026-08-03T02:57:25.926Z
 
 ## Summary
 
@@ -14,14 +14,14 @@ not reach the later stages.
 
 | Class | Count | Percentage |
 | --- | --- | --- |
-| PASS | 68 | 11.4% |
-| FAIL_RUN | 6 | 1.0% |
-| FAIL_ANALYZE | 41 | 6.9% |
-| FAIL_PARSE | 122 | 20.5% |
+| PASS | 69 | 11.6% |
+| FAIL_RUN | 8 | 1.3% |
+| FAIL_ANALYZE | 45 | 7.6% |
+| FAIL_PARSE | 114 | 19.2% |
 | FAIL_LEX | 0 | 0.0% |
 | PASS_EXPECT | 309 | 52.0% |
 | FAIL_EXPECT | 11 | 1.9% |
-| SKIP_PLATFORM | 37 | 6.2% |
+| SKIP_PLATFORM | 38 | 6.4% |
 | **Total** | **594** | **100.0%** |
 
 Class meanings:
@@ -57,25 +57,25 @@ groups by count.
 | Count | Error group | Example file |
 | --- | --- | --- |
 | 9 | SKIP_PLATFORM: verse-typescript: undefined-identifier: "CoroUtils" is not defined. (line N, column N) | Bugs/2020-06-18-RushReturnValForImmediateCoros.versetest |
+| 9 | FAIL_PARSE: unexpected token ":" | Bugs/FORT-793952-CaseInsensitiveNameCollisions.versetest |
 | 7 | FAIL_PARSE: inconsistent indentation inside a member body | Bugs/FORT-741838-SuccessFailureParametricTypes.versetest |
-| 6 | FAIL_PARSE: expected "}" to close a block, found ":" | Bugs/FORT-793952-CaseInsensitiveNameCollisions.versetest |
 | 6 | FAIL_PARSE: expected ":" or "{" to start a member body | Bugs/SOL-4339-CallingConstructorsForUStructs.versetest |
-| 5 | FAIL_PARSE: inconsistent indentation at top level | Bugs/2023-01-17-CharLiteralAsOperand.versetest |
+| 5 | SKIP_PLATFORM: verse-typescript: undefined-identifier: "event" is not defined. (line N, column N) | Bugs/FORT-1088027-UseOfNullInitializedDynamicallyTypedValue.versetest |
 | 5 | FAIL_PARSE: expected an identifier, found "Newline" | Bugs/FORT-889314-InterfaceFieldOverriddenWithGetterSetterBroken.versetest |
 | 4 | SKIP_PLATFORM: verse-typescript: undefined-identifier: "TestUtils" is not defined. (line N, column N) | Bugs/2020-06-18-DefaultClassValues.versetest |
-| 4 | SKIP_PLATFORM: verse-typescript: undefined-identifier: "event" is not defined. (line N, column N) | Bugs/FORT-583815-SelfCancellation.versetest |
-| 4 | FAIL_RUN: SWEEP_RUN_ERROR: assert failed at line N | Bugs/SOL-5951-AssertOnForAsArchetypeConstructionSubexpression.versetest |
+| 4 | FAIL_PARSE: expected ":" after "else", found "if" | Bugs/SOL-2957-NullableObjectLocal.versetest |
 | 3 | FAIL_PARSE: expected ")" to close the argument list, found ":" | AutoQualification.versetest |
-| 3 | FAIL_PARSE: expected ":=" after a named argument name, found ")" | Bugs/FORT-1088027-UseOfNullInitializedDynamicallyTypedValue.versetest |
+| 3 | FAIL_PARSE: inconsistent indentation inside a block | Bugs/2020-04-24-ArrayConcatIntoItself.versetest |
+| 3 | FAIL_ANALYZE: verse-typescript: undefined-identifier: "assert_roundtrip" is not defined. (line N, column N) | Bugs/2023-02-02-CommentBeforeInfixMultiplicationOperator.versetest |
 | 3 | FAIL_ANALYZE: verse-typescript: undefined-identifier: "logic" is not defined. (line N, column N) | Bugs/SOL-2270-ExtensionalFloats.versetest |
-| 3 | FAIL_PARSE: expected ":" after "else", found "if" | Bugs/SOL-2957-NullableObjectLocal.versetest |
-| 3 | FAIL_PARSE: unexpected token ":" | Bugs/SOL-9061-DocCommentsOnQualifiedIdentifiers.versetest |
-| 3 | FAIL_PARSE: expected "then" after an if condition | DebugStackTrace.versetest |
 | 3 | SKIP_PLATFORM: verse-typescript: undefined-identifier: "DebugStackTrace" is not defined. (line N, column N) | DebugStackTrace/FrameOrder.versetest |
+| 3 | FAIL_PARSE: expected ")" to close a for header, found ":" | Math/Math.versetest |
 | 3 | SKIP_PLATFORM: verse-typescript: undefined-identifier: "DoubleMax" is not defined. (line N, column N) | Operators/BinaryAddFloat.versetest |
+| 3 | FAIL_RUN: SWEEP_RUN_ERROR: assert failed at line N | Operators/CompareBool.versetest |
 | 2 | FAIL_PARSE: expected "{" after "array", found ":" | AssetUsage/IncrementalAssetUsage.versetest |
 | 2 | FAIL_ANALYZE: emit: expression kind "ClassDecl" is not supported | Bugs/2020-04-21-DataMemberAttributeUseAfterFree.versetest |
-| 2 | FAIL_PARSE: inconsistent indentation inside a block | Bugs/2020-04-24-ArrayConcatIntoItself.versetest |
+| 2 | FAIL_ANALYZE: verse-typescript: undefined-identifier: "assert_valid_syntax" is not defined. (line N, column N) | Bugs/2020-07-31-UnaryTypeSpecOnLeftHandSideOfEquals.versetest |
+| 2 | FAIL_ANALYZE: emit: indexing requires exactly one argument | Bugs/2020-09-01-EmitReturnAssert.versetest |
 
 ## Per-file results
 
@@ -95,14 +95,14 @@ groups by count.
 | Attributes/AccessLevelInheritance.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found "Child" |
 | Attributes/AccessSpecifiersDisallowedOnLocalVars.versetest | PASS_EXPECT | expected an identifier, found "BlockEnd" |
 | Attributes/allocates.versetest | PASS_EXPECT | expected ":" after "module", found "{" |
-| Attributes/Attributes.versetest | PASS_EXPECT | expected "}" to close a block, found "X" |
+| Attributes/Attributes.versetest | PASS_EXPECT | expected "{" after "option", found "X" |
 | Attributes/available.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | Attributes/concrete.versetest | PASS_EXPECT | expected an identifier, found "Newline" |
 | Attributes/CustomAttributes.versetest | FAIL_EXPECT |  |
 | Attributes/CustomClassVarAccessors.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found "GetX" |
 | Attributes/DeepMutabilityForCustomClassVarAccessors.versetest | FAIL_PARSE | unexpected keyword "case" |
 | Attributes/deprecated.versetest | PASS_EXPECT | inconsistent indentation inside a block |
-| Attributes/experimental.versetest | PASS_EXPECT | expected "}" to close a block, found "experimental_class" |
+| Attributes/experimental.versetest | PASS_EXPECT | expected ":" after a field name, found "ExperimentalMethod" |
 | Attributes/export_metadata.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | Attributes/final.versetest | PASS_EXPECT | inconsistent indentation inside a member body |
 | Attributes/FinalSuperAttribute.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
@@ -162,11 +162,11 @@ groups by count.
 | Bugs/2022-11-16-CommentSigIndent.versetest | PASS |  |
 | Bugs/2022-11-30-ParserFuzzingBugs.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_syntax_error" is not defined. (line 4, column 1) |
 | Bugs/2022-12-08-LocalParametricFunction.versetest | PASS_EXPECT | expected ")" to close an if condition, found ";" |
-| Bugs/2023-01-17-CharLiteralAsOperand.versetest | FAIL_PARSE | inconsistent indentation at top level |
+| Bugs/2023-01-17-CharLiteralAsOperand.versetest | FAIL_RUN | SWEEP_RUN_ERROR: 9 errors building "/tmp/verse-sweep-tPm9oU/program.ts" |
 | Bugs/2023-01-17-ClassWithAttributeOnRhsOfInvalidDefinition.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 4, column 1) |
 | Bugs/2023-01-17-ForAsType.versetest | PASS_EXPECT | expected a type, found "for" |
-| Bugs/2023-01-17-FunctionReturnTypeReferencesSelf.versetest | PASS_EXPECT | expected "}" to close a block, found "<" |
-| Bugs/2023-01-17-PointerDereferenceInType.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
+| Bugs/2023-01-17-FunctionReturnTypeReferencesSelf.versetest | PASS_EXPECT | unexpected token "<" |
+| Bugs/2023-01-17-PointerDereferenceInType.versetest | PASS_EXPECT | unexpected token ":" |
 | Bugs/2023-01-18-ArchetypeFieldNameIsNotIdentifier.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found ";" |
 | Bugs/2023-01-18-ClosedWorldFunctionBodyReferencesItself.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 3, column 1) |
 | Bugs/2023-01-18-DeeplyNestedPrefixColon.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_syntax_error" is not defined. (line 3, column 1) |
@@ -174,7 +174,7 @@ groups by count.
 | Bugs/2023-01-18-FunctionParameterWithoutDomain.versetest | PASS_EXPECT | expected ":" after a type-parameter name, found ":=" |
 | Bugs/2023-01-18-VarTypeReferencesItself.versetest | PASS_EXPECT | expected "=" in a var declaration, found "<" |
 | Bugs/2023-01-19-AmbiguousCallToOverloadedFunctionInReturnType.versetest | PASS_EXPECT | inconsistent indentation inside a block |
-| Bugs/2023-01-19-ControlKeywordAsPrefixOrPostfixOperand.versetest | PASS_EXPECT | unexpected token "?" |
+| Bugs/2023-01-19-ControlKeywordAsPrefixOrPostfixOperand.versetest | PASS_EXPECT | unexpected token "^" |
 | Bugs/2023-01-19-FunctionDefinitionInFunctionReturnType.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | Bugs/2023-02-02-CommentBeforeInfixMultiplicationOperator.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "assert_roundtrip" is not defined. (line 3, column 1) |
 | Bugs/2023-02-03-ClauseContainingOnlyComment.versetest | FAIL_PARSE | unexpected token "BlockEnd" |
@@ -207,11 +207,11 @@ groups by count.
 | Bugs/FORT-1042316-GetInstancedSubobjectOverwritesASubobjectWithItself.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "X" is not defined. (line 7, column 38) |
 | Bugs/FORT-1054384-Void-Any-Meet.versetest | FAIL_PARSE | expected ")" to close a parameter list, found "{" |
 | Bugs/FORT-1059276.versetest | PASS_EXPECT | expected an identifier, found "Newline" |
-| Bugs/FORT-1088027-UseOfNullInitializedDynamicallyTypedValue.versetest | FAIL_PARSE | expected ":=" after a named argument name, found ")" |
+| Bugs/FORT-1088027-UseOfNullInitializedDynamicallyTypedValue.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "event" is not defined. (line 38, column 17) |
 | Bugs/FORT-555213-DontSignedInt32OverflowInArrayBytes.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "assert_success_or_runtime_error" is not defined. (line 15, column 1) |
 | Bugs/FORT-555217-VeryLongIdentifier.versetest | PASS_EXPECT | expected ":" after a field name, found "Newline" |
 | Bugs/FORT-559416-AddExtensionMethodsToForgotUsingMessage.versetest | PASS_EXPECT | expected an identifier, found "BlockEnd" |
-| Bugs/FORT-571286-CrashMisinterpretingUObjectPointerAsDynamicallyTypedValue.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
+| Bugs/FORT-571286-CrashMisinterpretingUObjectPointerAsDynamicallyTypedValue.versetest | PASS_EXPECT | unexpected token ":" |
 | Bugs/FORT-574089-SucceedsConstructorFallibleArgument.versetest | PASS |  |
 | Bugs/FORT-581999-ErrorNodeInIrGenerator.versetest | PASS_EXPECT | expected a type, found "-" |
 | Bugs/FORT-582128-PathLiteralAsValue.versetest | PASS_EXPECT | unexpected keyword "using" |
@@ -224,7 +224,7 @@ groups by count.
 | Bugs/FORT-592189-MaybeCoerceToTypeCrash.versetest | PASS_EXPECT | inconsistent indentation inside a member body |
 | Bugs/FORT-623803-STMRollbackAfterReturn.versetest | PASS |  |
 | Bugs/FORT-635190-AssertIndexingContainerAfterRuntimeError.versetest | FAIL_PARSE | expected "=" after a typed definition's type, found "C" |
-| Bugs/FORT-642876-CollidingCoercedOverrideNames.versetest | FAIL_PARSE | expected ":=" after a named argument name, found ")" |
+| Bugs/FORT-642876-CollidingCoercedOverrideNames.versetest | FAIL_ANALYZE | verse-typescript: duplicate-definition: "Test1" is already defined in this scope. (line 122, column 1) |
 | Bugs/FORT-687100-Mix-comma-and-semicolon-in-archetype-instantiation.versetest | PASS_EXPECT | inconsistent indentation inside a member body |
 | Bugs/FORT-713493-CaseTypeError.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | Bugs/FORT-713847-RaceCoerce.versetest | FAIL_PARSE | expected ":" after the concurrency keyword, found "{" |
@@ -240,12 +240,12 @@ groups by count.
 | Bugs/FORT-763813-CrashIfClassInheritFromStruct.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | Bugs/FORT-779650-LocalVarCompoundAssignmentRollbackMemoryCorruption.versetest | FAIL_PARSE | expected "(" after "if", found "{" |
 | Bugs/FORT-779858-CrashDeltaSerializingAgainstUninitializedDynamicallyTypedValue.versetest | PASS |  |
-| Bugs/FORT-793952-CaseInsensitiveNameCollisions.versetest | FAIL_PARSE | expected "}" to close a block, found ":" |
+| Bugs/FORT-793952-CaseInsensitiveNameCollisions.versetest | FAIL_PARSE | unexpected token ":" |
 | Bugs/FORT-861412-ImprovedErrorMessage.versetest | PASS_EXPECT | expected ":" after "module", found "{" |
 | Bugs/FORT-889314-InterfaceFieldOverriddenWithGetterSetterBroken.versetest | FAIL_PARSE | expected an identifier, found "Newline" |
 | Bugs/FORT-951162-CantQualifyPropertiesOfParametricClasses.versetest | PASS_EXPECT | expected an identifier, found "(" |
 | Bugs/FORT-976754-GetterSetter.versetest | FAIL_PARSE | inconsistent indentation inside a member body |
-| Bugs/FORT-987013-MissingUploadedAtFNVersion.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
+| Bugs/FORT-987013-MissingUploadedAtFNVersion.versetest | PASS_EXPECT | unexpected token ":" |
 | Bugs/FORT-995029-CrashHashingDynamicallyTypedMapKey.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "tuple" is not defined. (line 4, column 7) |
 | Bugs/FunctionWithoutExclamationPoint.versetest | FAIL_PARSE | expected an identifier, found "EOF" |
 | Bugs/IteratingOverDataMemberArray.versetest | PASS |  |
@@ -280,7 +280,7 @@ groups by count.
 | Bugs/SOL-3629-SuspendsMethodEffectSubtype.versetest | PASS |  |
 | Bugs/SOL-3662-LineCommentEndsIndentedBlock.versetest | FAIL_ANALYZE | emit: expression kind "ClassDecl" is not supported |
 | Bugs/SOL-3729-UnidentifiedIdentInCaseCondition.versetest | PASS_EXPECT | unexpected keyword "case" |
-| Bugs/SOL-3731-CoercionOfParametricFieldOverrides.versetest | FAIL_PARSE | unexpected token "[" |
+| Bugs/SOL-3731-CoercionOfParametricFieldOverrides.versetest | FAIL_ANALYZE | verse-typescript: duplicate-definition: "Field" is already defined in this scope. (line 18, column 48) |
 | Bugs/SOL-3732-PartialModuleParametricClassAssert.versetest | FAIL_PARSE | expected a type, found "/" |
 | Bugs/SOL-3734-UnicodeCausesCompilerErrors.versetest | FAIL_PARSE | expected "}" to close an interpolated expression, found "u0049" |
 | Bugs/SOL-3793-StackingSuperQualifiers.versetest | PASS_EXPECT | expected ")" to close a parenthesized expression, found ":" |
@@ -298,7 +298,7 @@ groups by count.
 | Bugs/SOL-4199-BreakFromIf.versetest | PASS_EXPECT | expected "(" after "for", found ":" |
 | Bugs/SOL-4204-MapPartialWrite.versetest | PASS |  |
 | Bugs/SOL-4208-OverrideWithVar.versetest | PASS_EXPECT | inconsistent indentation inside a block |
-| Bugs/SOL-4209-SuspendingSubexpressionsOfSpawnedInvocation.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
+| Bugs/SOL-4209-SuspendingSubexpressionsOfSpawnedInvocation.versetest | PASS_EXPECT | unexpected token ":" |
 | Bugs/SOL-4266-RaceContinuationExecution.versetest | FAIL_PARSE | unexpected keyword "else" |
 | Bugs/SOL-4284-InfiniteLoopTriggersUObjectLimit.versetest | FAIL_PARSE | expected ":" after "loop", found "{" |
 | Bugs/SOL-4289-SyncUninitializedLocalArray.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "CoroUtils" is not defined. (line 7, column 13) |
@@ -311,13 +311,13 @@ groups by count.
 | Bugs/SOL-5452-NullDereferenceAfterRuntimeError.versetest | PASS |  |
 | Bugs/SOL-5477-CrashInGenClassDefinition.versetest | PASS_EXPECT | unexpected token ":" |
 | Bugs/SOL-5496-CaseCodeBlocksWithoutScopes.versetest | PASS_EXPECT | unexpected keyword "case" |
-| Bugs/SOL-5551-UsingTypeAlias.versetest.versetest | PASS_EXPECT | unexpected token "[" |
+| Bugs/SOL-5551-UsingTypeAlias.versetest.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 3, column 1) |
 | Bugs/SOL-5564-PublicOverrideOfDefinitionInNonPublicScope.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 3, column 1) |
 | Bugs/SOL-5706-CompilerCrashWhenUsingSyncExpressionInCertainCircumstances.versetest | PASS_EXPECT | expected ":" after the concurrency keyword, found "(" |
 | Bugs/SOL-5777-AutoRTFMForLoopCrash.versetest | FAIL_PARSE | expected "(" after "for", found ":" |
 | Bugs/SOL-5838-JoinOfClassesWithCommonBaseClassWithInterfaceInheritance.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | Bugs/SOL-5880-CrashOnArchetypeWithMixedCommasAndSemicolons.versetest | PASS |  |
-| Bugs/SOL-5951-AssertOnForAsArchetypeConstructionSubexpression.versetest | FAIL_RUN | SWEEP_RUN_ERROR: assert failed at line 15 |
+| Bugs/SOL-5951-AssertOnForAsArchetypeConstructionSubexpression.versetest | PASS |  |
 | Bugs/SOL-5982-ConcatEqualsAndTransactions.versetest | PASS |  |
 | Bugs/SOL-5983-TypeSystemEscapeUsingFalse.versetest | PASS_EXPECT | expected a type, found "false" |
 | Bugs/SOL-6109-OverloadedFunctionNotUsed.versetest | PASS_EXPECT | inconsistent indentation inside a member body |
@@ -333,7 +333,7 @@ groups by count.
 | Bugs/SOL-7157-CoercingRationalToAny.versetest | PASS |  |
 | Bugs/SOL-7231-NamedParameterMeet.versetest | FAIL_PARSE | expected "{" after "option", found ":" |
 | Bugs/SOL-7388-TaskGroupCorruption.versetest | PASS |  |
-| Bugs/SOL-7459-OverridingAnInterfaceVariableWithANativeVariableIsNotSupported.versetest | PASS_EXPECT | expected "}" to close a block, found "native_class_override_interface_data" |
+| Bugs/SOL-7459-OverridingAnInterfaceVariableWithANativeVariableIsNotSupported.versetest | PASS_EXPECT | unexpected token ":" |
 | Bugs/SOL-7475-dynamic-casting-through-CTypeVariable.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | Bugs/SOL-7503-ProblemWithQualification.versetest | FAIL_PARSE | expected an identifier, found "(" |
 | Bugs/SOL-7523-NoEnsureAfterGlitchForIncorrectDynamicCast.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
@@ -367,12 +367,12 @@ groups by count.
 | Bugs/UndefinedNative.versetest | PASS |  |
 | Bugs/UpcastDataMemberAccess.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 3, column 1) |
 | Bugs/VariableShadowing.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 4, column 1) |
-| CanCallerAccessEpicInternal/Async.versetest | FAIL_PARSE | expected "}" to close a block, found ":" |
-| CanCallerAccessEpicInternal/Basic.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
-| CanCallerAccessEpicInternal/Native.versetest | FAIL_PARSE | expected "}" to close a block, found ":" |
-| CanCallerAccessEpicInternal/NativeCallback.versetest | FAIL_PARSE | expected "}" to close a block, found ":" |
-| CanCallerAccessEpicInternal/Spawn.versetest | FAIL_PARSE | expected "}" to close a block, found ":" |
-| CanCallerAccessEpicInternal/SpawnRoot.versetest | FAIL_PARSE | expected "}" to close a block, found ":" |
+| CanCallerAccessEpicInternal/Async.versetest | FAIL_PARSE | unexpected token ":" |
+| CanCallerAccessEpicInternal/Basic.versetest | PASS_EXPECT | unexpected token ":" |
+| CanCallerAccessEpicInternal/Native.versetest | FAIL_PARSE | unexpected token ":" |
+| CanCallerAccessEpicInternal/NativeCallback.versetest | FAIL_PARSE | unexpected token ":" |
+| CanCallerAccessEpicInternal/Spawn.versetest | FAIL_PARSE | unexpected token ":" |
+| CanCallerAccessEpicInternal/SpawnRoot.versetest | FAIL_PARSE | unexpected token ":" |
 | Cast.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | Castable.versetest | PASS_EXPECT | expected ":" after "module", found "<" |
 | Classes/AccessSpecifiers.versetest | PASS_EXPECT | unexpected token ":" |
@@ -404,17 +404,17 @@ groups by count.
 | Coroutines/SpawnAndTask.versetest | PASS_EXPECT | expected ":" after "else", found "if" |
 | CyclicReferences.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 3, column 1) |
 | DataMemberValidation.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "MakeObjectWithNullField" is not defined. (line 7, column 15) |
-| DebugStackTrace.versetest | FAIL_PARSE | expected "then" after an if condition |
+| DebugStackTrace.versetest | FAIL_PARSE | inconsistent indentation inside a block |
 | DebugStackTrace/FrameOrder.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "DebugStackTrace" is not defined. (line 10, column 5) |
 | DebugStackTrace/Recursion.versetest | FAIL_PARSE | unexpected token "." |
 | DebugStackTrace/Spawn.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "DebugStackTrace" is not defined. (line 12, column 19) |
 | DebugStackTrace/When.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "DebugStackTrace" is not defined. (line 11, column 19) |
-| DefaultNamed.versetest | PASS_EXPECT | unexpected token "?" |
+| DefaultNamed.versetest | PASS_EXPECT | expected ")" to close the argument list, found ":" |
 | Definitions.versetest | PASS_EXPECT | expected ":" after a field name, found "=" |
 | DigestGeneration.versetest | FAIL_PARSE | unexpected token ":" |
 | DigestVisibility.versetest | PASS_EXPECT | expected an identifier, found "Newline" |
 | Duplication.versetest | FAIL_PARSE | inconsistent indentation inside a member body |
-| DynamicallyTypedSubobjectInstantiation.versetest | FAIL_PARSE | expected ":=" after a named argument name, found ")" |
+| DynamicallyTypedSubobjectInstantiation.versetest | FAIL_PARSE | expected ")" to close a generic type argument list, found "->" |
 | Effects.versetest | FAIL_EXPECT |  |
 | Enum.versetest | PASS_EXPECT | expected ":" or "{" to start an enum body |
 | EnumCompare.versetest | PASS |  |
@@ -442,8 +442,8 @@ groups by count.
 | FlowControl/Reachability.versetest | PASS_EXPECT | expected ")" to close the argument list, found "return" |
 | FlowControl/Return.versetest | PASS_EXPECT | expected ")" to close the argument list, found ":" |
 | FlowControl/Yield.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_syntax_error" is not defined. (line 4, column 1) |
-| Function.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
-| FunctionAsType.versetest | PASS_EXPECT | expected "}" to close a block, found "assert" |
+| Function.versetest | PASS_EXPECT | unexpected token ":" |
+| FunctionAsType.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found ":" |
 | FunctionTypes.versetest | PASS_EXPECT | unexpected token ":" |
 | GenerateFunctionForParametricClass.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "TestUtils" is not defined. (line 11, column 5) |
 | GenerateFunctionForParametricInterface.versetest | FAIL_RUN | SWEEP_RUN_ERROR: MyParametricInterface is not defined |
@@ -471,33 +471,33 @@ groups by count.
 | Intrinsics/ArrayReplaceAllElements.versetest | PASS |  |
 | Intrinsics/ArrayReplaceElement.versetest | PASS |  |
 | Intrinsics/ArrayReplaceFirstElement.versetest | PASS |  |
-| Intrinsics/ArraySlice.versetest | FAIL_PARSE | expected ")" to close a parenthesized expression, found "I" |
+| Intrinsics/ArraySlice.versetest | FAIL_PARSE | unexpected token "=" |
 | Intrinsics/CharToString.versetest | FAIL_PARSE | expected "]" to close the argument list, found "o00" |
-| Intrinsics/Concatenate.versetest | FAIL_PARSE | expected ")" to close the argument list, found "array" |
+| Intrinsics/Concatenate.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "Concatenate" is not defined. (line 4, column 8) |
 | Intrinsics/ConcatenateMaps.versetest | FAIL_PARSE | expected ":" or "{" to start a member body |
 | Intrinsics/Err.versetest | PASS |  |
 | Intrinsics/FloatToString.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "ToString" is not defined. (line 5, column 15) |
 | Intrinsics/IntToString.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "ToString" is not defined. (line 5, column 15) |
 | Intrinsics/MapLength.versetest | PASS |  |
-| Intrinsics/StringLength.versetest | FAIL_PARSE | inconsistent indentation at top level |
+| Intrinsics/StringLength.versetest | FAIL_RUN | SWEEP_RUN_ERROR: runtime: .Length is not supported for this value |
 | Intrinsics/StringToString.versetest | FAIL_PARSE | expected "}" to close an interpolated expression, found "o00" |
 | Intrinsics/ToDiagnostic.versetest | FAIL_PARSE | expected "]" to close the argument list, found "o00" |
 | LengthOptimizationSafety.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "native_deeply_mutable" is not defined. (line 26, column 10) |
 | LenientClassConstruction.versetest | FAIL_PARSE | inconsistent indentation inside a member body |
-| Literals/Char.versetest | PASS_EXPECT | expected "}" to close a block, found "uFFFE" |
-| Literals/Float.versetest | PASS_EXPECT | expected "}" to close a block, found "f16" |
+| Literals/Char.versetest | PASS_EXPECT | expected "]" to close the argument list, found "o00" |
+| Literals/Float.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 42, column 1) |
 | Literals/Function.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found ")" |
 | Literals/Int.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_valid_syntax" is not defined. (line 120, column 1) |
 | Literals/Logic.versetest | PASS_EXPECT | expected "}" to close a block, found "," |
 | Literals/Path.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_valid_syntax" is not defined. (line 5, column 1) |
 | Literals/String.versetest | PASS_EXPECT | unexpected token "}" |
-| LiveVariables.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
+| LiveVariables.versetest | PASS_EXPECT | unexpected token ":" |
 | Localization.versetest | PASS_EXPECT | expected "}" to close an interpolated expression, found "u004d" |
 | LocalizationJoin.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "Localize" is not defined. (line 19, column 19) |
 | MacroForms.versetest | PASS_EXPECT | unexpected token "." |
 | Map.versetest | PASS_EXPECT | expected a type, found "false" |
 | MapOrder.versetest | PASS |  |
-| Math/Bitwise.versetest | PASS_EXPECT | expected "}" to close a block, found "assert_runtime_error" |
+| Math/Bitwise.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "BitAnd" is not defined. (line 5, column 10) |
 | Math/Math.versetest | FAIL_PARSE | expected ")" to close a for header, found ":" |
 | Math/MaxFloat.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "Max" is not defined. (line 4, column 10) |
 | Math/MaxInt.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "Max" is not defined. (line 4, column 10) |
@@ -515,13 +515,13 @@ groups by count.
 | Mutability.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found ";" |
 | NamedParameterOverloads.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 3, column 1) |
 | NamedParamsFromNative.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "test_interface" is not defined. (line 4, column 22) |
-| NamesReservedForFuture.versetest | PASS_EXPECT | inconsistent indentation inside a block |
+| NamesReservedForFuture.versetest | PASS_EXPECT | expected "(" after a function name, found ":" |
 | NativeDeepMutability.versetest | FAIL_PARSE | expected "]" to close the argument list, found ";" |
 | NativePropertyRequiresNativeClass.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 7, column 1) |
 | NativePropertyRollback.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "native_property_rollback_test" is not defined. (line 5, column 10) |
 | NativePropertyWriteHook.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "external" is not defined. (line 14, column 45) |
 | NestedArrays.versetest | PASS |  |
-| NestedFunctions.versetest | PASS_EXPECT | expected "}" to close a block, found ":" |
+| NestedFunctions.versetest | PASS_EXPECT | unexpected token ":" |
 | NestedNamedTupleParameters.versetest | PASS_EXPECT | expected an identifier, found "(" |
 | NestedObjects.versetest | FAIL_PARSE | expected ":" or "{" to start a member body |
 | NestedTupleParameters.versetest | PASS_EXPECT | expected an identifier, found "(" |
@@ -530,7 +530,7 @@ groups by count.
 | Operators/At.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | Operators/BinaryAddArray.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 39, column 1) |
 | Operators/BinaryAddFloat.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "DoubleMax" is not defined. (line 33, column 8) |
-| Operators/BinaryAddInt.versetest | FAIL_PARSE | expected "}" to close a block, found "assert_runtime_error" |
+| Operators/BinaryAddInt.versetest | FAIL_PARSE | expected a type, found "EOF" |
 | Operators/BinaryAddString.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 18, column 1) |
 | Operators/BinaryArrow.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found "->" |
 | Operators/BinaryDivFloat.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "SmallestNormal" is not defined. (line 103, column 16) |
@@ -550,7 +550,7 @@ groups by count.
 | Operators/CompareOption.versetest | FAIL_PARSE | inconsistent indentation at top level |
 | Operators/CompareRational.versetest | FAIL_PARSE | expected ")" to close a for header, found "->" |
 | Operators/CompareString.versetest | FAIL_PARSE | expected "}" to close an array literal, found "o00" |
-| Operators/CompareStruct.versetest | PASS_EXPECT | unexpected token "[" |
+| Operators/CompareStruct.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "NaN" is not defined. (line 8, column 14) |
 | Operators/CompareTuple.versetest | FAIL_PARSE | expected ")" to close a for header, found ":" |
 | Operators/CompareTypeChecking.versetest | PASS_EXPECT | expected ")" to close a parenthesized expression, found "}" |
 | Operators/DisallowedOperatorDefinitions.versetest | PASS_EXPECT | inconsistent indentation inside a block |
@@ -561,7 +561,7 @@ groups by count.
 | Operators/Negate.versetest | FAIL_PARSE | expected "}" to close an archetype instantiation, found ";" |
 | Operators/Of.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | Operators/PostAt.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_syntax_error" is not defined. (line 4, column 1) |
-| Operators/PostfixCallArray.versetest | FAIL_PARSE | expected "then" after an if condition |
+| Operators/PostfixCallArray.versetest | FAIL_PARSE | expected ":" after "block", found "{" |
 | Operators/PostfixCallMap.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | Operators/PostfixCallString.versetest | PASS |  |
 | Operators/Precedence.versetest | PASS |  |
@@ -570,7 +570,7 @@ groups by count.
 | OutOfScopeOverloads.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found ")" |
 | Overloading.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found ";" |
 | PackageCycles.versetest | PASS_EXPECT | unexpected keyword "using" |
-| ParametricCastingIsDisallowed.versetest | PASS_EXPECT | unexpected token "[" |
+| ParametricCastingIsDisallowed.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | ParametricFunctions.versetest | PASS_EXPECT | expected an identifier, found "Newline" |
 | ParametricTypes.versetest | PASS_EXPECT | unexpected token ")" |
 | Parentheses.versetest | PASS |  |
@@ -590,7 +590,7 @@ groups by count.
 | Recursion.versetest | PASS |  |
 | ReentrantExceptions.versetest | FAIL_PARSE | expected "=" after a typed definition's type, found "(" |
 | Reference.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
-| ReserveDotSpace.versetest | PASS_EXPECT | expected "then" after an if condition |
+| ReserveDotSpace.versetest | PASS_EXPECT | unexpected keyword "else" |
 | ResolvingIdentifiers.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "vpackage" is not defined. (line 5, column 5) |
 | RetryTransactionUnderAutoRTFM.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "TestUtils" is not defined. (line 6, column 9) |
 | RollbackMutablity.versetest | FAIL_PARSE | expected ")" to close an if condition, found "false" |
@@ -598,10 +598,10 @@ groups by count.
 | Roundtrip/Comments.versetest | FAIL_PARSE | expected ")" to close the argument list, found ":" |
 | Roundtrip/Definitions.versetest | FAIL_PARSE | expected ")" to close the argument list, found ":" |
 | Roundtrip/For.versetest | FAIL_PARSE | expected "}" to close a block, found "," |
-| Roundtrip/IfElse.versetest | FAIL_PARSE | expected "then" after an if condition |
+| Roundtrip/IfElse.versetest | FAIL_PARSE | expected ":" after "else", found "if" |
 | Roundtrip/KnownBugs.versetest | FAIL_PARSE | expected "}" to close a block, found "," |
 | Roundtrip/Literals.versetest | FAIL_PARSE | unexpected token "}" |
-| Roundtrip/Newlines.versetest | FAIL_PARSE | expected "}" to close a block, found "bar" |
+| Roundtrip/Newlines.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "assert_roundtrip" is not defined. (line 4, column 1) |
 | Roundtrip/Operators.versetest | FAIL_ANALYZE | verse-typescript: undefined-identifier: "assert_roundtrip" is not defined. (line 3, column 1) |
 | RuntimeErrors.versetest | FAIL_PARSE | expected a type, found "Newline" |
 | RuntimeErrorsAutoRTFMCascadingAbort.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "IsAutoRTFMEnabled" is not defined. (line 5, column 5) |
@@ -610,9 +610,9 @@ groups by count.
 | SamplingProfiler.versetest | FAIL_PARSE | expected "}" to close an archetype instantiation, found "SamplerNoOp" |
 | Self.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 22, column 1) |
 | SelfClass.versetest | PASS_EXPECT | verse-typescript: undefined-identifier: "assert_semantic_error" is not defined. (line 4, column 1) |
-| SemicolonsVsCommas.versetest | PASS_EXPECT | unexpected token "}" |
+| SemicolonsVsCommas.versetest | PASS_EXPECT | expected "}" to close a block, found "," |
 | Serialization/Array.versetest | FAIL_PARSE | expected "}" to close an array literal, found "o42" |
-| Serialization/Comparable.versetest | FAIL_PARSE | expected ":=" after a named argument name, found "," |
+| Serialization/Comparable.versetest | FAIL_PARSE | expected ")" to close a for header, found ":" |
 | Serialization/Function.versetest | SKIP_PLATFORM | verse-typescript: undefined-identifier: "serializable_class" is not defined. (line 4, column 43) |
 | Serialization/Map.versetest | FAIL_PARSE | expected "=>" in a map entry, found "o00" |
 | Serialization/Option.versetest | FAIL_PARSE | expected "}" to close an option literal, found "o42" |
@@ -624,15 +624,15 @@ groups by count.
 | SingleParamTuple.versetest | FAIL_PARSE | expected ":" after "block", found "{" |
 | SoftwareTransactionalMemory.versetest | FAIL_EXPECT |  |
 | StmCallbackErrors.versetest | FAIL_PARSE | expected a type, found "if" |
-| StringInterpolationPlus.versetest | FAIL_PARSE | inconsistent indentation at top level |
+| StringInterpolationPlus.versetest | FAIL_RUN | SWEEP_RUN_ERROR: 5 errors building "/tmp/verse-sweep-GQuovC/program.ts" |
 | Subtype.versetest | PASS_EXPECT | expected ":" or "{" to start a member body |
 | Super.versetest | PASS_EXPECT | inconsistent indentation inside a member body |
-| TestSubobjectRenaming.versetest | FAIL_PARSE | expected "}" to close a block, found "Check" |
+| TestSubobjectRenaming.versetest | FAIL_PARSE | expected an identifier, found "BlockEnd" |
 | TimSyntax.versetest | FAIL_EXPECT |  |
 | TransactionalTaskScope.versetest | FAIL_PARSE | expected "}" to close an archetype instantiation, found "assert" |
 | Tuple.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found "[" |
 | Type.versetest | PASS_EXPECT | expected ")" to close a parameter list, found "{" |
-| TypeAlias.versetest | PASS_EXPECT | unexpected token "?" |
+| TypeAlias.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found ";" |
 | TypeChecking.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found ";" |
 | TypeParam.versetest | FAIL_PARSE | expected an identifier, found "Newline" |
 | TypeSpec.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found "BlockEnd" |
@@ -644,7 +644,7 @@ groups by count.
 | VarAccessSpecifiers.versetest | PASS_EXPECT | expected an identifier, found "<" |
 | VarSet.versetest | PASS_EXPECT | expected "=" in a var declaration, found "{" |
 | Versions/FN29.30/FN29.30-FinalSpecifierFixes.versetest | PASS_EXPECT | expected "}" to close an archetype instantiation, found ";" |
-| Versions/FN29.30/FN29.30-NamedParametersInLocalize.versetest | PASS_EXPECT | unexpected token "[" |
+| Versions/FN29.30/FN29.30-NamedParametersInLocalize.versetest | PASS_EXPECT | expected ")" to close the argument list, found ":" |
 | Versions/FN30.00/FN30.00-StricterTestForDefaultValuesInConcreteClasses.versetest | PASS_EXPECT | expected a type, found "false" |
 | Versions/FN31.00/FN31.00-ConcurrentMacrosIntroduceScopes.versetest | PASS_EXPECT | expected ")" to close the argument list, found ":" |
 | Versions/FN33.00/FN33.00-EnforceCorrectQualifiedNames.versetest | PASS_EXPECT | inconsistent indentation inside a module body |
@@ -675,7 +675,7 @@ groups by count.
 | weak_map.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | WebDataSyncService.versetest | PASS_EXPECT | inconsistent indentation inside a block |
 | when.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found ":" |
-| Where.versetest | PASS_EXPECT | expected "}" to close a block, found "where" |
+| Where.versetest | PASS_EXPECT | expected ")" to close a for header, found "where" |
 | WhereConstrainedFloats.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found "where" |
 | WhereConstrainedInts.versetest | PASS_EXPECT | expected "=" after a typed definition's type, found "where" |
 

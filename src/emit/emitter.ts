@@ -916,9 +916,13 @@ class Emitter {
 
   /**
    * Emits a `for` used as an expression. Verse collects each
-   * iteration's last value into an array. This builds the array
-   * inside an immediately-invoked function, then wraps it in a
-   * one-value `Computation`.
+   * iteration's last value into an array. A failing domain-clause
+   * expression (a filter) only skips that iteration. A failing
+   * body expression is different: it fails the whole `for`
+   * expression, not just that iteration. This builds the array
+   * inside a generator, so a body failure can `return` early and
+   * give no value, the same way a checked call or array literal
+   * reports failure.
    */
   private emitForComp(expr: ForExpr): string {
     let iterable: string;
@@ -948,12 +952,15 @@ class Emitter {
     }
     const last = bodyStmts[bodyStmts.length - 1];
     if (last) {
-      inner.push(`${arrName}.push(${this.headExpr(last)});`);
+      const tmp = this.fresh("b");
+      inner.push(`const ${tmp} = (${this.emitComp(last)}).next();`);
+      inner.push(`if (${tmp}.done) { return; }`);
+      inner.push(`${arrName}.push(${tmp}.value);`);
     }
     lines.push(indent(inner.join("\n"), 1));
     lines.push("}");
-    lines.push(`return ${arrName};`);
-    return `rt.one((function () {\n${indent(lines.join("\n"), 1)}\n})())`;
+    lines.push(`yield ${arrName};`);
+    return `(function* () {\n${indent(lines.join("\n"), 1)}\n})()`;
   }
 
   /** Emits a `for` loop as an imperative TypeScript `for...of` loop. */
@@ -1145,6 +1152,11 @@ class Emitter {
         return this.emitIdentifierComp(expr);
       case "UnaryExpr":
         return this.emitUnaryComp(expr);
+      case "TypeValueExpr":
+        // A type used as a value, for example `[]int` as a type
+        // argument. The runtime has no type-value model yet, so
+        // this gives a placeholder name for the type.
+        return `rt.one(${JSON.stringify(expr.type.kind)})`;
       case "PostfixExpr":
         return `rt.query(${this.headExpr(expr.operand)})`;
       case "BinaryExpr":

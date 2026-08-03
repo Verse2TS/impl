@@ -485,6 +485,21 @@ class Parser {
     if (this.checkKeyword("set")) {
       return this.parseSet();
     }
+    if (
+      this.check("Identifier") &&
+      (this.current().text === "prefix" || this.current().text === "operator") &&
+      this.checkAt(1, "Char")
+    ) {
+      // A custom operator definition, for example `prefix'-'(X:char)`
+      // or `operator'-'(A:char, B:char)`. The operator symbol
+      // becomes part of the definition's name.
+      const pos = this.posOf(this.current());
+      const keyword = this.advance().text;
+      const opText = this.advance().text;
+      const name = `${keyword}'${opText}'`;
+      const attributes = this.parseNameAttributes();
+      return this.parseFunctionDefFrom(name, pos, attributes);
+    }
     if (this.check("Identifier") && this.looksLikeFunctionDef(true)) {
       const pos = this.posOf(this.current());
       const name = this.advance().text;
@@ -723,6 +738,16 @@ class Parser {
       const operand = this.parseUnary();
       return { kind: "UnaryExpr", op, operand, pos };
     }
+    if (this.check("Question") && !this.checkAt(1, "ColonEquals")) {
+      // A prefix `?` before a type name marks an option type used as
+      // a value, for example `?int` as an argument to a parametric
+      // class. A named-argument shape (`?Name := value`) is parsed
+      // by the argument-list parser instead, so this excludes it.
+      const pos = this.posOf(this.current());
+      this.advance();
+      const operand = this.parseUnary();
+      return { kind: "UnaryExpr", op: "?", operand, pos };
+    }
     return this.parsePostfix();
   }
 
@@ -818,10 +843,10 @@ class Parser {
   }
 
   private parseArg(): Arg {
-    if (this.check("Question")) {
-      this.advance();
+    if (this.check("Question") && this.checkAt(1, "Identifier") && this.checkAt(2, "ColonEquals")) {
+      this.advance(); // '?'
       const name = this.expectIdentifierText();
-      this.expect("ColonEquals", "expected \":=\" after a named argument name");
+      this.advance(); // ':='
       const value = this.parseRange();
       return { name, value };
     }
@@ -936,9 +961,14 @@ class Parser {
     if (!this.check("RBrace")) {
       body.push(this.parseTopLevelItem());
       this.skipNewlines();
-      while (this.check("Semicolon")) {
-        this.advance();
-        this.skipNewlines();
+      while (this.check("Semicolon") || this.canStartExpr()) {
+        if (this.check("Semicolon")) {
+          this.advance();
+          this.skipNewlines();
+        }
+        if (this.check("RBrace")) {
+          break;
+        }
         body.push(this.parseTopLevelItem());
         this.skipNewlines();
       }
@@ -976,6 +1006,12 @@ class Parser {
     switch (token.kind) {
       case "Slash":
         return this.parsePathLiteral();
+      case "LBracket":
+        // `[]T` (array type) or `[K]V` (map type) used as a value,
+        // for example a type argument to a parametric class. This
+        // reuses the type-expression grammar, then wraps the result
+        // so the rest of the expression grammar can carry it.
+        return this.parseArrayOrMapTypeValue(pos);
       case "Int": {
         this.advance();
         const text = token.text;
@@ -1295,6 +1331,12 @@ class Parser {
         cond = { kind: "Block", body: clauses, pos: (clauses[0] as Expr).pos };
       }
       this.expect("RParen", "expected \")\" to close an if condition");
+      if (this.check("Newline") && this.checkAt(1, "LBrace")) {
+        // A brace body can start on the line after the condition,
+        // such as `if (Cond)\n{ ... }`. Skip the newline before the
+        // brace, the same way a colon-introduced block body does.
+        this.advance();
+      }
       if (this.check("Colon")) {
         // `if (Cond):` form. An indented body follows the colon, and
         // an optional `else:` block may follow at the same indent.
@@ -1314,13 +1356,23 @@ class Parser {
         this.skipNewlines();
         if (this.checkKeyword("else")) {
           this.advance();
+          if (this.check("Newline") && this.checkAt(1, "LBrace")) {
+            // `else` can also start its brace on the next line.
+            this.advance();
+          }
           elseBranch = this.check("LBrace") ? this.parseBraceBlock() : this.parseRange();
         }
       } else {
-        if (!this.checkKeyword("then")) {
+        // `then` and a bare "." both introduce a one-line if body,
+        // for example `if (Cond). Body` reads like `if (Cond) then
+        // Body`.
+        if (this.checkKeyword("then")) {
+          this.advance();
+        } else if (this.check("Dot")) {
+          this.advance();
+        } else {
           this.fail("expected \"then\" after an if condition");
         }
-        this.advance();
         thenBranch = this.parseRange();
         if (this.checkKeyword("else")) {
           this.advance();
@@ -1368,7 +1420,23 @@ class Parser {
       this.advance();
       body = this.parseBlockBody();
     } else {
-      body = this.parseStatement();
+      if (this.check("Newline") && this.checkAt(1, "LBrace")) {
+        // A brace body can start on the line after the header.
+        this.advance();
+      }
+      if (this.check("LBrace")) {
+        // A brace body ends at its closing brace. A binary operator
+        // after the brace, such as `= array{...}`, belongs to the
+        // whole `for` expression, not to the body.
+        body = this.parseBraceBlockBody();
+      } else if (this.check("Identifier") && this.current().text === "do") {
+        // `for (...) do Body` introduces a one-line body, the same
+        // way `then` introduces an `if` body.
+        this.advance();
+        body = this.parseStatement();
+      } else {
+        body = this.parseStatement();
+      }
     }
     return { kind: "ForExpr", binder, keyBinder, source, filters, body, pos };
   }
@@ -1505,6 +1573,17 @@ class Parser {
   }
 
   // --- Type expressions -------------------------------------------------
+
+  /**
+   * Parses `[]T` or `[K]V` where a value is expected, for example a
+   * type argument to a parametric class. Reuses the type grammar,
+   * then wraps the result in a `TypeValueExpr` for the expression
+   * grammar to carry.
+   */
+  private parseArrayOrMapTypeValue(pos: Pos): Expr {
+    const type = this.parseType();
+    return { kind: "TypeValueExpr", type, pos };
+  }
 
   private parseType(): TypeExpr {
     const token = this.current();

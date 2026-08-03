@@ -121,6 +121,7 @@ export type Expr =
   | TupleExpr
   | Identifier
   | UnaryExpr
+  | TypeValueExpr
   | PostfixExpr
   | BinaryExpr
   | RangeExpr
@@ -227,8 +228,22 @@ export interface Identifier {
 
 export interface UnaryExpr {
   kind: "UnaryExpr";
-  op: "-" | "+" | "not";
+  // "?" is a prefix operator here, not the postfix decides-query.
+  // It marks an option type used as a value, for example `?int` as
+  // a type argument to a parametric class.
+  op: "-" | "+" | "not" | "?";
   operand: Expr;
+  pos: Pos;
+}
+
+/**
+ * A type expression written directly where a value is expected, for
+ * example `[]int` or `[int]string` as a type argument to a
+ * parametric class. Verse treats types as first-class values.
+ */
+export interface TypeValueExpr {
+  kind: "TypeValueExpr";
+  type: TypeExpr;
   pos: Pos;
 }
 

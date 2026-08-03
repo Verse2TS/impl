@@ -752,6 +752,12 @@ class Analyzer {
         this.suspendsDepth -= 1;
         return;
 
+      case "TypeValueExpr":
+        // A type expression used as a value, for example `[]int` as
+        // a type argument. It names no identifier, so there is
+        // nothing to walk.
+        return;
+
       default: {
         // Exhaustiveness guard: every AST node kind has a case above.
         const unreachable: never = expr;
