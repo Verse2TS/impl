@@ -123,9 +123,15 @@ export function structuralEquals(left: unknown, right: unknown): boolean {
     if (leftEntries.length !== rightEntries.length) {
       return false;
     }
-    return leftEntries.every(([key, value]) => {
-      const match = rightEntries.find(([rightKey]) => structuralEquals(key, rightKey));
-      return match !== undefined && structuralEquals(value, match[1]);
+    // Map equality checks insertion order too: two maps with the
+    // same entries in a different order are not equal.
+    return leftEntries.every(([key, value], index) => {
+      const rightEntry = rightEntries[index];
+      return (
+        rightEntry !== undefined &&
+        structuralEquals(key, rightEntry[0]) &&
+        structuralEquals(value, rightEntry[1])
+      );
     });
   }
 
@@ -368,14 +374,15 @@ export class VMap<K, V> {  #entries: Array<[K, V]>;
 
   constructor(entries: ReadonlyArray<readonly [K, V]>) {
     // A map keeps unique keys. A later entry overwrites an earlier
-    // one with the same key, but keeps the earlier entry's position.
+    // one with the same key, and takes the later entry's position.
     const deduped: Array<[K, V]> = [];
     for (const [key, value] of entries) {
       const existingIndex = deduped.findIndex(([k]) => structuralEquals(k, key));
       if (existingIndex === -1) {
         deduped.push([key, value]);
       } else {
-        deduped[existingIndex] = [key, value];
+        deduped.splice(existingIndex, 1);
+        deduped.push([key, value]);
       }
     }
     this.#entries = deduped;
@@ -402,5 +409,28 @@ export class VMap<K, V> {  #entries: Array<[K, V]>;
         return;
       }
     }
+  }
+
+  /**
+   * Writes `value` for `key`. Overwrites an existing entry in place,
+   * or inserts a new entry at the end. Gives an undo action that
+   * restores the map to its state before this write.
+   */
+  setEntry(key: K, value: V): () => void {
+    for (let i = 0; i < this.#entries.length; i += 1) {
+      const entry = this.#entries[i] as [K, V];
+      if (structuralEquals(entry[0], key)) {
+        const oldEntry = entry;
+        this.#entries[i] = [key, value];
+        return () => {
+          this.#entries[i] = oldEntry;
+        };
+      }
+    }
+    this.#entries.push([key, value]);
+    const index = this.#entries.length - 1;
+    return () => {
+      this.#entries.splice(index, 1);
+    };
   }
 }

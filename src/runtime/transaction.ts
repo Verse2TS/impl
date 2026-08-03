@@ -65,6 +65,19 @@ export function setField<T extends object, K extends keyof T>(obj: T, key: K, va
 }
 
 /**
+ * Logs an undo action in the open transaction frame, if any. A
+ * rollback runs `undo` to restore state from before a write. Callers
+ * use this for writes that `setField` does not cover directly, such
+ * as an array element or a map entry.
+ */
+export function logUndo(undo: UndoWrite): void {
+  const frame = currentFrame();
+  if (frame) {
+    frame.push(undo);
+  }
+}
+
+/**
  * Opens a transaction frame, then runs `body`. If the body gives at
  * least one result, this commits the frame and gives that result. If
  * the body gives zero results, this undoes every write in the frame,

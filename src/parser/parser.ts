@@ -1080,6 +1080,8 @@ class Parser {
         return this.parseConcurrencyBlock("BranchExpr");
       case "spawn":
         return this.parseSpawn();
+      case "set":
+        return this.parseSet();
       default:
         this.fail(`unexpected keyword "${token.text}"`);
     }
@@ -1272,6 +1274,11 @@ class Parser {
         // No `then:` clause. The condition runs for its own effect;
         // on success, the `if` gives no meaningful value.
         thenBranch = { kind: "Block", body: [], pos };
+        if (this.checkKeyword("else")) {
+          this.advance();
+          this.expect("Colon", "expected \":\" after \"else\"");
+          elseBranch = this.parseBlockBody();
+        }
       }
     } else {
       this.expect("LParen", "expected \"(\" after \"if\"");
@@ -1351,7 +1358,7 @@ class Parser {
       source = this.parseRange();
     }
     const filters: Expr[] = [];
-    while (this.check("Comma")) {
+    while (this.check("Comma") || this.check("Semicolon")) {
       this.advance();
       filters.push(this.parseRange());
     }
@@ -1400,7 +1407,14 @@ class Parser {
   private parseSpawn(): Expr {
     const pos = this.posOf(this.current());
     this.advance(); // 'spawn'
-    this.expect("LBrace", "expected \"{\" after \"spawn\"");
+    if (this.check("Colon")) {
+      // `spawn:` form. An indented block follows the colon, like
+      // `loop:` and `defer:`.
+      this.advance();
+      const body = this.parseBlockBody();
+      return { kind: "SpawnExpr", body, pos };
+    }
+    this.expect("LBrace", "expected \"{\" or \":\" after \"spawn\"");
     const body: Expr[] = [];
     if (!this.check("RBrace")) {
       body.push(this.parseStatement());

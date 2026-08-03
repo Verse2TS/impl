@@ -6,6 +6,7 @@
 
 import type { Computation } from "./computation.ts";
 import { VMap, VTuple } from "./values.ts";
+import { logUndo } from "./transaction.ts";
 
 /** Gives the integers from `from` to `to`, inclusive, as an array. */
 export function range(from: bigint, to: bigint): bigint[] {
@@ -30,6 +31,32 @@ export function* vindex(container: unknown, index: unknown): Computation<unknown
   const position = Number(index as bigint | number);
   if (position >= 0 && position < items.length) {
     yield items[position];
+  }
+}
+
+/**
+ * Writes `value` at `index` in an array or a map. Gives one result
+ * on success. For an array, the index must already be in bounds; an
+ * out-of-bounds write gives no result. For a `VMap`, this inserts a
+ * new entry when the key is absent. A rollback in the open
+ * transaction frame, if any, restores the old element.
+ */
+export function* setIndex(container: unknown, index: unknown, value: unknown): Computation<undefined> {
+  if (container instanceof VMap) {
+    const undo = container.setEntry(index, value);
+    logUndo(undo);
+    yield undefined;
+    return;
+  }
+  const items = container as unknown[];
+  const position = Number(index as bigint | number);
+  if (position >= 0 && position < items.length) {
+    const oldValue = items[position];
+    logUndo(() => {
+      items[position] = oldValue;
+    });
+    items[position] = value;
+    yield undefined;
   }
 }
 

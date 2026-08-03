@@ -539,11 +539,19 @@ class Emitter {
     for (let i = 0; i < stmts.length; i += 1) {
       const stmt = stmts[i] as Expr;
       const isLast = i === stmts.length - 1;
+      // Each top-level `assert` is its own scope. A local name in one
+      // assert, such as a reused `X`, must not leak its mutability
+      // into a later, unrelated assert that reuses the same name.
+      const cellSnapshot = stmt.kind === "AssertExpr" ? new Set(this.cellNames) : null;
       if (!isLast) {
         lines.push(...this.emitStatement(stmt, defers));
-        continue;
+      } else {
+        lines.push(...this.emitFinalTopLevelStatement(stmt, defers));
       }
-      lines.push(...this.emitFinalTopLevelStatement(stmt, defers));
+      if (cellSnapshot !== null) {
+        this.cellNames.clear();
+        for (const name of cellSnapshot) this.cellNames.add(name);
+      }
     }
     if (defers.length === 0) {
       return lines.join("\n");
@@ -721,33 +729,154 @@ class Emitter {
     }
   }
 
-  /** Emits a `set` assignment. Its target must be a plain identifier. */
+  /** Emits a `set` assignment as a statement. Discards the written value. */
   private emitSetStatement(expr: SetExpr): string {
+    const { lines } = this.emitSetLines(expr);
+    return `{\n${indent(lines.join("\n"), 1)}\n}`;
+  }
+
+  /**
+   * Emits the lines that perform a `set`, and names the local
+   * variable that holds the value written. A `set` used as an
+   * expression, for example `Z := set X = 1`, reads this variable.
+   */
+  private emitSetLines(expr: SetExpr): { lines: string[]; valueVar: string } {
+    if (this.isIndexTarget(expr.target)) {
+      return this.emitIndexSetLines(expr.target as Extract<Expr, { kind: "CallExpr" }>, expr);
+    }
+    if (expr.target.kind === "MemberExpr" && this.isIndexTarget(expr.target.target)) {
+      return this.emitIndexedFieldSetLines(expr.target, expr);
+    }
     if (expr.target.kind === "MemberExpr") {
-      return this.emitFieldSetStatement(this.headExpr(expr.target.target), expr.target.name, expr);
+      // The owner reads first, before the value. This matters when
+      // the owner expression has a side effect, such as a call that
+      // the value expression also observes, for example
+      // `set F(Y, X).Contents = Y.Contents`.
+      const ownerTmp = this.fresh("o");
+      const ownerLine = `const ${ownerTmp} = ${this.headExpr(expr.target.target)};`;
+      const fieldLines = this.emitFieldSetLines(ownerTmp, expr.target.name, expr);
+      return { lines: [ownerLine, ...fieldLines.lines], valueVar: fieldLines.valueVar };
     }
     if (expr.target.kind !== "Identifier") {
       throw new Error("emit: only a plain identifier or a field is supported as a set target");
     }
     const name = expr.target.name;
     if (this.currentClass?.fields.has(name)) {
-      return this.emitFieldSetStatement("$self", name, expr);
+      return this.emitFieldSetLines("$self", name, expr);
     }
     const rhs = this.headExpr(expr.value);
+    const valueVar = this.fresh("v");
+    let valueExpr: string;
     switch (expr.op) {
       case "=":
-        return `${name}.set(${rhs});`;
+        valueExpr = rhs;
+        break;
       case "+=":
-        return `${name}.set(rt.vadd(${name}.value, (${rhs})));`;
+        valueExpr = `rt.vadd(${name}.value, (${rhs}))`;
+        break;
       case "-=":
-        return `${name}.set(${name}.value - (${rhs}));`;
+        valueExpr = `${name}.value - (${rhs})`;
+        break;
       case "*=":
-        return `${name}.set(${name}.value * (${rhs}));`;
+        valueExpr = `${name}.value * (${rhs})`;
+        break;
       case "/=":
-        return `${name}.set(${name}.value / (${rhs}));`;
+        valueExpr = `${name}.value / (${rhs})`;
+        break;
       default:
         throw new Error(`emit: unknown set operator "${expr.op}"`);
     }
+    return {
+      lines: [`const ${valueVar} = ${valueExpr};`, `${name}.set(${valueVar});`],
+      valueVar,
+    };
+  }
+
+  /** Tells whether `target` is a bracket-index call, such as `R[0]`. */
+  private isIndexTarget(target: Expr): boolean {
+    return target.kind === "CallExpr" && target.bracket;
+  }
+
+  /**
+   * Emits a `set` on an array element or a map entry, such as
+   * `set R[0] = v`. The write goes through `rt.setIndex`, which
+   * fails when an array index is out of bounds, and which logs an
+   * undo action for rollback.
+   */
+  private emitIndexSetLines(
+    target: Extract<Expr, { kind: "CallExpr" }>,
+    expr: SetExpr
+  ): { lines: string[]; valueVar: string } {
+    const firstArg = target.args[0];
+    if (!firstArg) {
+      throw new Error("emit: an indexed set requires exactly one index");
+    }
+    const containerTmp = this.fresh("cont");
+    const keyTmp = this.fresh("key");
+    const lines: string[] = [
+      `const ${containerTmp} = ${this.headExpr(target.callee)};`,
+      `const ${keyTmp} = ${this.headExpr(firstArg.value)};`,
+    ];
+    let valueExpr: string;
+    if (expr.op === "=") {
+      valueExpr = this.headExpr(expr.value);
+    } else {
+      const oldTmp = this.fresh("old");
+      const readTmp = this.fresh("r");
+      lines.push(`const ${readTmp} = (rt.vindex(${containerTmp}, ${keyTmp})).next();`);
+      lines.push(`if (${readTmp}.done) { return; }`);
+      lines.push(`const ${oldTmp} = ${readTmp}.value;`);
+      const rhs = this.headExpr(expr.value);
+      switch (expr.op) {
+        case "+=":
+          valueExpr = `rt.vadd(${oldTmp}, (${rhs}))`;
+          break;
+        case "-=":
+          valueExpr = `${oldTmp} - (${rhs})`;
+          break;
+        case "*=":
+          valueExpr = `${oldTmp} * (${rhs})`;
+          break;
+        case "/=":
+          valueExpr = `${oldTmp} / (${rhs})`;
+          break;
+        default:
+          throw new Error(`emit: unknown set operator "${expr.op}"`);
+      }
+    }
+    const valueVar = this.fresh("v");
+    lines.push(`const ${valueVar} = ${valueExpr};`);
+    const setTmp = this.fresh("s");
+    lines.push(`const ${setTmp} = (rt.setIndex(${containerTmp}, ${keyTmp}, ${valueVar})).next();`);
+    lines.push(`if (${setTmp}.done) { return; }`);
+    return { lines, valueVar };
+  }
+
+  /**
+   * Emits a `set` on a field reached through an index, such as
+   * `set Map[0].X = v`. The index read is fallible: a missing key
+   * or an out-of-bounds index fails the whole `set`, so it never
+   * reaches the field write.
+   */
+  private emitIndexedFieldSetLines(
+    memberTarget: Extract<Expr, { kind: "MemberExpr" }>,
+    expr: SetExpr
+  ): { lines: string[]; valueVar: string } {
+    const callTarget = memberTarget.target as Extract<Expr, { kind: "CallExpr" }>;
+    const firstArg = callTarget.args[0];
+    if (!firstArg) {
+      throw new Error("emit: an indexed set requires exactly one index");
+    }
+    const container = this.headExpr(callTarget.callee);
+    const key = this.headExpr(firstArg.value);
+    const readTmp = this.fresh("r");
+    const fieldLines = this.emitFieldSetLines(`${readTmp}.value`, memberTarget.name, expr);
+    const lines = [
+      `const ${readTmp} = (rt.vindex(${container}, ${key})).next();`,
+      `if (${readTmp}.done) { return; }`,
+      ...fieldLines.lines,
+    ];
+    return { lines, valueVar: fieldLines.valueVar };
   }
 
   /**
@@ -755,23 +884,34 @@ class Emitter {
    * through `rt.setField`, so a rollback inside a failed context
    * restores the field's old value.
    */
-  private emitFieldSetStatement(owner: string, field: string, expr: SetExpr): string {
+  private emitFieldSetLines(owner: string, field: string, expr: SetExpr): { lines: string[]; valueVar: string } {
     const rhs = this.headExpr(expr.value);
     const current = `(${owner}).${field}`;
+    const valueVar = this.fresh("v");
+    let valueExpr: string;
     switch (expr.op) {
       case "=":
-        return `rt.setField(${owner}, "${field}", ${rhs});`;
+        valueExpr = rhs;
+        break;
       case "+=":
-        return `rt.setField(${owner}, "${field}", rt.vadd(${current}, (${rhs})));`;
+        valueExpr = `rt.vadd(${current}, (${rhs}))`;
+        break;
       case "-=":
-        return `rt.setField(${owner}, "${field}", ${current} - (${rhs}));`;
+        valueExpr = `${current} - (${rhs})`;
+        break;
       case "*=":
-        return `rt.setField(${owner}, "${field}", ${current} * (${rhs}));`;
+        valueExpr = `${current} * (${rhs})`;
+        break;
       case "/=":
-        return `rt.setField(${owner}, "${field}", ${current} / (${rhs}));`;
+        valueExpr = `${current} / (${rhs})`;
+        break;
       default:
         throw new Error(`emit: unknown set operator "${expr.op}"`);
     }
+    return {
+      lines: [`const ${valueVar} = ${valueExpr};`, `rt.setField(${owner}, "${field}", ${valueVar});`],
+      valueVar,
+    };
   }
 
   /**
@@ -978,8 +1118,10 @@ class Emitter {
         return this.emitArchetypeComp(expr);
       case "DefinitionExpr":
         return this.emitDefinitionComp(expr);
-      case "SetExpr":
-        return `(function () { ${this.emitSetStatement(expr)} return rt.one(undefined); })()`;
+      case "SetExpr": {
+        const { lines, valueVar } = this.emitSetLines(expr);
+        return `(function* () {\n${indent(lines.join("\n"), 1)}\n  yield ${valueVar};\n})()`;
+      }
       case "VarDeclExpr":
         this.cellNames.add(expr.name);
         return `(function () { ${expr.name} = new rt.Cell(${this.headExpr(expr.value)}); return rt.one(undefined); })()`;
@@ -1009,10 +1151,41 @@ class Emitter {
         return `rt.one(rt.spawn(${this.emitArm(expr.body)}))`;
       case "ForExpr":
         return this.emitForComp(expr);
+      case "ModuleDecl":
+        return `rt.one(${this.emitModuleObject(expr)})`;
       default:
         throw new Error(`emit: expression kind "${expr.kind}" is not supported`);
     }
   }
+
+  /**
+   * Emits a module's members as a plain object literal wrapped in an
+   * IIFE. Each member becomes a property, so a qualified access, for
+   * example `M.Foo`, reads it off the object.
+   */
+  private emitModuleObject(expr: Extract<Expr, { kind: "ModuleDecl" }>): string {
+    const memberLines: string[] = [];
+    const names: string[] = [];
+    for (const member of expr.members) {
+      if (member.kind === "FunctionDef") {
+        memberLines.push(this.emitFunctionDef(member));
+        names.push(member.name);
+      } else if (member.kind === "DefinitionExpr") {
+        memberLines.push(`const ${member.name} = ${this.headExpr(member.value)};`);
+        names.push(member.name);
+      } else if (member.kind === "VarDeclExpr") {
+        this.cellNames.add(member.name);
+        memberLines.push(`const ${member.name} = new rt.Cell(${this.headExpr(member.value)});`);
+        names.push(member.name);
+      } else {
+        memberLines.push(`${this.headExpr(member)};`);
+      }
+    }
+    const body = memberLines.join("\n");
+    const obj = `{ ${names.join(", ")} }`;
+    return `(() => {\n${indent(body, 1)}\n  return ${obj};\n})()`;
+  }
+
 
   /**
    * Emits one arm of a concurrency expression, or a `spawn` body, as
