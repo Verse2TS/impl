@@ -421,7 +421,10 @@ class Analyzer {
         return;
 
       case "ArrayLiteral":
-        for (const element of expr.elements) this.walk(element, scope, false);
+        // An array literal's elements share the literal's own
+        // failure context. This lets a fallible element, such as a
+        // <decides> call, sit inside an `or`-guarded array literal.
+        for (const element of expr.elements) this.walk(element, scope, failureCtx);
         return;
 
       case "MapLiteral":
@@ -527,7 +530,10 @@ class Analyzer {
           // skips identifier checks on these; type names live in a
           // separate namespace it does not track.
           if (calleeSymbol !== null && calleeSymbol.isParametric) continue;
-          this.walk(arg.value, scope, false);
+          // An argument shares the call's own failure context: a
+          // fallible argument, such as an index expression, makes
+          // the whole call fail when the argument fails.
+          this.walk(arg.value, scope, failureCtx);
         }
         if (calleeSymbol !== null && calleeSymbol.isFunction) {
           if (expr.bracket && !calleeSymbol.decides) {
@@ -591,7 +597,10 @@ class Analyzer {
 
       case "ArchetypeExpr": {
         this.walk(expr.type, scope, false);
-        for (const field of expr.fields) this.walk(field.value, scope, false);
+        // A field's value shares the archetype instantiation's own
+        // failure context, so a fallible value, such as a `for` body
+        // that can fail per element, escapes to the caller.
+        for (const field of expr.fields) this.walk(field.value, scope, failureCtx);
         if (expr.type.kind === "Identifier") {
           const symbol = scope.lookup(expr.type.name);
           if (symbol !== null && symbol.structFields !== undefined) {

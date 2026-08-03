@@ -1075,6 +1075,30 @@ class Emitter {
     return `(${this.emitComp(expr)}).next().value`;
   }
 
+  /**
+   * Builds a generator IIFE that checks each argument's computation
+   * for failure before running the call. A fallible argument, such
+   * as an out-of-range index, makes the whole call fail instead of
+   * running with an undefined value.
+   *
+   * `buildCall(names)` receives the checked argument names and
+   * returns the call expression. Set `delegate` to true when the
+   * call itself gives a generator (a <decides> call), so this
+   * yields its values through with `yield*` instead of `yield`.
+   */
+  private emitCheckedCall(args: Arg[], buildCall: (names: string[]) => string, delegate: boolean): string {
+    const lines: string[] = [];
+    const names: string[] = [];
+    args.forEach((arg, i) => {
+      const tmp = this.fresh(`ca${i}`);
+      lines.push(`const ${tmp} = (${this.emitComp(arg.value)}).next();`);
+      lines.push(`if (${tmp}.done) return;`);
+      names.push(`${tmp}.value`);
+    });
+    lines.push(delegate ? `yield* ${buildCall(names)};` : `yield ${buildCall(names)};`);
+    return `(function* () {\n${indent(lines.join("\n"), 1)}\n})()`;
+  }
+
   /** Compiles `expr` to a TypeScript expression that gives a `Computation`. */
   private emitComp(expr: Expr): string {
     switch (expr.kind) {
@@ -1090,8 +1114,23 @@ class Emitter {
         return this.emitStringLiteral(expr.parts);
       case "PathLiteral":
         return `rt.one(${JSON.stringify(expr.path)})`;
-      case "ArrayLiteral":
-        return `rt.one([${expr.elements.map((e) => this.headExpr(e)).join(", ")}])`;
+      case "ArrayLiteral": {
+        // Each element may itself be fallible (an "or"-guarded array
+        // literal admits a <decides> call as an element). The array
+        // as a whole fails if any element fails, so this builds the
+        // array inside a generator that checks each element's result.
+        if (expr.elements.length === 0) return "rt.one([])";
+        const lines: string[] = [];
+        const names: string[] = [];
+        expr.elements.forEach((el, i) => {
+          const tmp = this.fresh(`ae${i}`);
+          lines.push(`const ${tmp} = (${this.emitComp(el)}).next();`);
+          lines.push(`if (${tmp}.done) return;`);
+          names.push(`${tmp}.value`);
+        });
+        lines.push(`yield [${names.join(", ")}];`);
+        return `(function* () {\n${indent(lines.join("\n"), 1)}\n})()`;
+      }
       case "MapLiteral":
         return `rt.one(new rt.VMap([${expr.entries
           .map((entry) => `[${this.headExpr(entry.key)}, ${this.headExpr(entry.value)}]`)
@@ -1248,29 +1287,42 @@ class Emitter {
           : null;
     const classInfo = typeName !== null ? this.classes.get(typeName) : undefined;
     if (classInfo !== undefined) {
-      const parts = classInfo.mergedFields.map((field) => {
-        const given = expr.fields.find((f) => f.name === field.name);
-        const valueExpr = given !== undefined ? given.value : field.default;
-        if (valueExpr === null) {
-          throw new Error(`emit: class field "${field.name}" has no value and no default`);
-        }
-        return `${field.name}: ${this.headExpr(valueExpr)}`;
-      });
-      return `rt.one(new ${typeName}({ ${parts.join(", ")} }))`;
+      return this.emitCheckedFields(expr, classInfo.mergedFields, (assigns) => `new ${typeName}({ ${assigns} })`);
     }
     const info = typeName !== null ? this.structs.get(typeName) : undefined;
     if (info === undefined) {
       throw new Error("emit: archetype construction is supported only for known struct or class types");
     }
-    const parts = info.fields.map((field) => {
+    return this.emitCheckedFields(expr, info.fields, (assigns) => `{ ${assigns} }`);
+  }
+
+  /**
+   * Builds a generator IIFE that checks each field value's
+   * computation before it constructs the archetype. A fallible
+   * field value, such as a `for` body that can fail, makes the
+   * whole construction fail instead of running with an undefined
+   * field.
+   */
+  private emitCheckedFields(
+    expr: Extract<Expr, { kind: "ArchetypeExpr" }>,
+    fields: { name: string; default: Expr | null }[],
+    buildValue: (assigns: string) => string
+  ): string {
+    const lines: string[] = [];
+    const assigns: string[] = [];
+    fields.forEach((field, i) => {
       const given = expr.fields.find((f) => f.name === field.name);
       const valueExpr = given !== undefined ? given.value : field.default;
       if (valueExpr === null) {
-        throw new Error(`emit: struct field "${field.name}" has no value and no default`);
+        throw new Error(`emit: field "${field.name}" has no value and no default`);
       }
-      return `${field.name}: ${this.headExpr(valueExpr)}`;
+      const tmp = this.fresh(`fv${i}`);
+      lines.push(`const ${tmp} = (${this.emitComp(valueExpr)}).next();`);
+      lines.push(`if (${tmp}.done) return;`);
+      assigns.push(`${field.name}: ${tmp}.value`);
     });
-    return `rt.one({ ${parts.join(", ")} })`;
+    lines.push(`yield ${buildValue(assigns.join(", "))};`);
+    return `(function* () {\n${indent(lines.join("\n"), 1)}\n})()`;
   }
 
   private emitStringLiteral(parts: (string | Expr)[]): string {
@@ -1388,15 +1440,16 @@ class Emitter {
     }
     if (expr.callee.kind === "Identifier" && this.functions.has(expr.callee.name)) {
       const info = this.functions.get(expr.callee.name) as FunctionInfo;
-      const args = expr.args.map((a) => this.headExpr(a.value)).join(", ");
+      const calleeName = expr.callee.name;
       if (info.suspends) {
+        const args = expr.args.map((a) => this.headExpr(a.value)).join(", ");
         const allArgs = args.length > 0 ? `${args}, $token` : "$token";
-        return `rt.one(await ${expr.callee.name}(${allArgs}))`;
+        return `rt.one(await ${calleeName}(${allArgs}))`;
       }
       if (info.decides) {
-        return `${expr.callee.name}(${args})`;
+        return this.emitCheckedCall(expr.args as Arg[], (names) => `${calleeName}(${names.join(", ")})`, true);
       }
-      return `rt.one(${expr.callee.name}(${args}))`;
+      return this.emitCheckedCall(expr.args as Arg[], (names) => `${calleeName}(${names.join(", ")})`, false);
     }
     if (expr.callee.kind === "Identifier" && this.parametricNames.has(expr.callee.name) && !expr.bracket) {
       // A bare call on a parametric name, such as `Pair(int, string)`,

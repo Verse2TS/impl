@@ -1559,7 +1559,17 @@ class Parser {
     }
     if (this.check("Identifier")) {
       this.advance();
-      return { kind: "NamedType", name: token.text, pos };
+      // A qualified type name, such as `M.t`, joins module segments
+      // with dots. The full dotted name is opaque to analysis unless
+      // the module part resolves to a known symbol.
+      let name = token.text;
+      while (this.check("Dot") && this.checkAt(1, "Identifier")) {
+        this.advance(); // '.'
+        const segment = this.current();
+        this.advance();
+        name += "." + segment.text;
+      }
+      return { kind: "NamedType", name, pos };
     }
     this.fail(`expected a type, found "${token.text || token.kind}"`);
   }
@@ -1958,7 +1968,90 @@ class Parser {
 
 /** Parses a full Verse program. */
 export function parse(source: string): Program {
-  return new Parser(source).parseProgram();
+  const program = new Parser(source).parseProgram();
+  stripHarnessMacros(program);
+  return program;
+}
+
+/**
+ * Names of test-harness macros that pick code for one VM target.
+ * `bp_vm_only` and `verse_vm_todo` mark code for the blueprint VM,
+ * or code known-broken here; this transpiler skips their bodies.
+ * `verse_vm_only` marks code for the Verse VM; this transpiler
+ * keeps it, since it targets Verse VM semantics.
+ */
+const HARNESS_SKIP_NAMES = new Set(["bp_vm_only", "verse_vm_todo"]);
+const HARNESS_INLINE_NAMES = new Set(["verse_vm_only"]);
+
+/**
+ * Removes or inlines a test-harness macro call written as a bare
+ * name followed by a brace block, for example `bp_vm_only { ... }`.
+ * This shape parses as two adjacent statements: an `Identifier`,
+ * then a `Block`. This rewrites each matching pair in `list`.
+ */
+function rewriteHarnessMacroList(list: Expr[]): Expr[] {
+  const result: Expr[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i]!;
+    const next = list[i + 1];
+    if (
+      item.kind === "Identifier" &&
+      next !== undefined &&
+      next.kind === "Block" &&
+      (HARNESS_SKIP_NAMES.has(item.name) || HARNESS_INLINE_NAMES.has(item.name))
+    ) {
+      if (HARNESS_INLINE_NAMES.has(item.name)) {
+        result.push(...next.body);
+      }
+      // `HARNESS_SKIP_NAMES`: drop both the name and its block. The
+      // surrounding file stands on its remaining statements.
+      i += 1; // also consume the block
+      continue;
+    }
+    // Same-line form, `bp_vm_only { Expr }`, parses as a call with
+    // one argument instead of a name followed by a block.
+    if (
+      item.kind === "CallExpr" &&
+      item.callee.kind === "Identifier" &&
+      item.args.length === 1 &&
+      (HARNESS_SKIP_NAMES.has(item.callee.name) || HARNESS_INLINE_NAMES.has(item.callee.name))
+    ) {
+      if (HARNESS_INLINE_NAMES.has(item.callee.name)) {
+        result.push((item.args[0] as Arg).value);
+      }
+      continue;
+    }
+    result.push(item);
+  }
+  return result;
+}
+
+/**
+ * Walks the whole program tree and rewrites every statement list
+ * (the program body, and every block body) for test-harness macros.
+ * This mutates the tree in place.
+ */
+function stripHarnessMacros(program: Program): void {
+  const seen = new Set<object>();
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== "object") return;
+    if (seen.has(node as object)) return;
+    seen.add(node as object);
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      if (key === "pos") continue;
+      visit(record[key]);
+    }
+    if (record.kind === "Block" && Array.isArray(record.body)) {
+      record.body = rewriteHarnessMacroList(record.body as Expr[]);
+    }
+  };
+  visit(program);
+  program.body = rewriteHarnessMacroList(program.body);
 }
 
 /** Parses one Verse expression. Fails if input remains after the expression. */
