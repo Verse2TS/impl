@@ -118,6 +118,7 @@ export type Expr =
   | ArrayLiteral
   | MapLiteral
   | OptionLiteral
+  | LogicCoerceExpr
   | TupleExpr
   | Identifier
   | UnaryExpr
@@ -209,6 +210,12 @@ export interface MapLiteral {
 export interface OptionLiteral {
   kind: "OptionLiteral";
   value: Expr | null;
+  pos: Pos;
+}
+
+export interface LogicCoerceExpr {
+  kind: "LogicCoerceExpr";
+  value: Expr;
   pos: Pos;
 }
 

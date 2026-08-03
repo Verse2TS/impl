@@ -439,6 +439,12 @@ class Analyzer {
         if (expr.value !== null) this.walk(expr.value, scope, true);
         return;
 
+      case "LogicCoerceExpr":
+        // `logic{expr}` converts a <decides> expression to true or
+        // false. Its body is always a failure context (chapter 02).
+        this.walk(expr.value, scope, true);
+        return;
+
       case "TupleExpr":
         for (const element of expr.elements) this.walk(element, scope, false);
         return;
@@ -483,7 +489,9 @@ class Analyzer {
       case "CallExpr": {
         if (
           expr.callee.kind === "Identifier" &&
-          (expr.callee.name === "assert_valid" || expr.callee.name === "assert_runtime_error") &&
+          (expr.callee.name === "assert_valid" ||
+            expr.callee.name === "assert_runtime_error" ||
+            expr.callee.name === "assert_roundtrip") &&
           (expr.args as Arg[]).length > 0
         ) {
           // A test-harness macro. Its last argument is the body to

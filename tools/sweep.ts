@@ -35,7 +35,8 @@ type ResultClass =
   | "FAIL_LEX"
   | "PASS_EXPECT"
   | "FAIL_EXPECT"
-  | "SKIP_PLATFORM";
+  | "SKIP_PLATFORM"
+  | "SKIP_DSL";
 
 /**
  * Matches macros that mark a fixture as an error-expectation test.
@@ -81,6 +82,20 @@ function looksLikePlatformUtilityGap(raw: string, message: string): boolean {
   // platform utility is normally used more than it is defined.
   const uses = raw.split(name).length - 1;
   return uses >= 2;
+}
+
+/**
+ * Matches a `vpackage(...)` or `vmodule(...)` call at the start of a
+ * line. These calls simulate Epic's internal package/module build
+ * DSL. The transpiler does not model that DSL, so a fixture that
+ * uses it cannot pass here. This is a textual, line-start check, so
+ * it does not match the words inside a comment or a string.
+ */
+const PACKAGE_DSL_PATTERN = /^(vpackage|vmodule)\s*\(/m;
+
+/** Tells whether a fixture source uses the vpackage/vmodule build DSL. */
+export function looksLikePackageDslFixture(raw: string): boolean {
+  return PACKAGE_DSL_PATTERN.test(raw);
 }
 
 /** The outcome for one fixture file. */
@@ -229,6 +244,13 @@ async function checkFile(path: string): Promise<FileResult> {
         errorLine: firstLine(message),
       };
     }
+    if (looksLikePackageDslFixture(raw)) {
+      return {
+        path: relativePath,
+        cls: "SKIP_DSL",
+        errorLine: firstLine(message),
+      };
+    }
     return {
       path: relativePath,
       cls: "FAIL_ANALYZE",
@@ -263,6 +285,7 @@ function buildSummary(results: FileResult[]): string {
     "PASS_EXPECT",
     "FAIL_EXPECT",
     "SKIP_PLATFORM",
+    "SKIP_DSL",
   ];
   const rows = classes.map((cls) => {
     const count = results.filter((r) => r.cls === cls).length;
@@ -366,6 +389,9 @@ Class meanings:
   because it needs a name from that module, such as \`CoroUtils\`.
   This gap comes from an out-of-scope platform module, not from the
   transpiler.
+- **SKIP_DSL**: the fixture uses \`vpackage(...)\` or \`vmodule(...)\`,
+  Epic's internal package/module build simulation DSL. This gap
+  comes from an out-of-scope build DSL, not from the transpiler.
 
 ## Top error groups
 
@@ -420,4 +446,8 @@ async function main(): Promise<void> {
   console.log("Report written to docs/CONFORMANCE.md");
 }
 
-await main();
+// Runs the sweep only when this file executes directly (`bun run
+// sweep`), not when a test imports it for its helper functions.
+if (import.meta.main) {
+  await main();
+}

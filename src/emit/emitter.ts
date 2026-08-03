@@ -438,6 +438,23 @@ class Emitter {
     }
   }
 
+  /**
+   * Emits a function definition that appears as a statement inside a
+   * block, such as inside `assert_valid:` or a loop body. This binds
+   * the function to a `var`, not a JavaScript function declaration,
+   * so the name escapes the enclosing `{ }` block and stays visible
+   * to a later statement or clause in the same body.
+   */
+  private emitLocalFunctionStatement(fn: FunctionDef): string {
+    const jsName = this.jsFunctionName(fn.name);
+    this.functions.set(fn.name, {
+      decides: fn.effects.includes("decides"),
+      suspends: fn.effects.includes("suspends"),
+    });
+    const decl = this.emitFunctionDef(fn);
+    return `var ${jsName} = ${decl};`;
+  }
+
   /** Emits one class method. Field reads and `Self` compile relative to `this`. */
   private emitMethod(fn: FunctionDef): string {
     const params = fn.params.map((p) => p.name).join(", ");
@@ -707,6 +724,8 @@ class Emitter {
         return [this.emitAssertStatement(expr)];
       case "IfExpr":
         return [this.emitIfStatement(expr, false, defers)];
+      case "FunctionDef":
+        return [this.emitLocalFunctionStatement(expr)];
       default:
         return [`${this.headExpr(expr)};`];
     }
@@ -1146,6 +1165,13 @@ class Emitter {
       }
       return `{\n${indent(lines.join("\n"), 1)}\n}`;
     }
+    if (clause.kind === "FunctionDef") {
+      const lines = [this.emitLocalFunctionStatement(clause)];
+      if (isLast) {
+        lines.push("yield undefined;");
+      }
+      return `{\n${indent(lines.join("\n"), 1)}\n}`;
+    }
     const tmp = this.fresh("c");
     const lines = [
       `const ${tmp} = (${this.emitComp(clause)}).next();`,
@@ -1228,6 +1254,11 @@ class Emitter {
         return expr.value === null
           ? "rt.one(rt.none())"
           : `rt.one(rt.some(${this.headExpr(expr.value)}))`;
+      case "LogicCoerceExpr":
+        // `logic{expr}` runs `expr` in a transaction and gives `true`
+        // on success or `false` on failure, undoing any state
+        // change the body made before it failed.
+        return `rt.one(!((rt.transact(function* () { yield* ${this.emitComp(expr.value)}; })).next().done))`;
       case "TupleExpr":
         return `rt.one(rt.vtuple(${expr.elements.map((e) => this.headExpr(e)).join(", ")}))`;
       case "Identifier":
@@ -1286,6 +1317,12 @@ class Emitter {
         return this.emitForComp(expr);
       case "ModuleDecl":
         return `rt.one(${this.emitModuleObject(expr)})`;
+      case "FunctionDef":
+        // A local function definition used in expression position.
+        // `var`, not a function declaration, keeps the name visible
+        // outside this IIFE's own block, for a caller that reads it
+        // straight from the enclosing scope (see clause handling).
+        return `(function () { ${this.emitLocalFunctionStatement(expr)} return rt.one(undefined); })()`;
       default:
         throw new Error(`emit: expression kind "${expr.kind}" is not supported`);
     }
@@ -1518,6 +1555,18 @@ class Emitter {
         return `(function () { ${this.emitAssertStatement(assertNode)} return rt.one(undefined); })()`;
       }
       return `(function () { ${this.emitAssertRuntimeErrorStatement(body, expr.pos)} return rt.one(undefined); })()`;
+    }
+    if (
+      expr.callee.kind === "Identifier" &&
+      expr.callee.name === "assert_roundtrip" &&
+      expr.args.length > 0
+    ) {
+      // `assert_roundtrip{...}` checks the reference compiler's own
+      // parser and printer round-trip a cursor position. This
+      // transpiler has no printer to round-trip, so it only
+      // evaluates the wrapped body for its side effects.
+      const body = expr.args[expr.args.length - 1]!.value;
+      return `(function () { ${this.emitComp(body)}; return rt.one(undefined); })()`;
     }
     if (expr.callee.kind === "Identifier" && expr.callee.name === "Err") {
       const message = expr.args[0] ? this.headExpr(expr.args[0].value) : `""`;

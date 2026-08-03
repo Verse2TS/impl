@@ -379,6 +379,25 @@ class Parser {
     let hasTypedParam = false;
     if (firstArg.kind === "RParen") {
       // empty parameter list, checked further below
+    } else if (firstArg.kind === "LParen") {
+      // A qualifier prefix before the parameter name, such as
+      // `(local:)result:int`. The shape is `(word:)name:type`.
+      const word = this.tokens[index + 2];
+      const wordColon = this.tokens[index + 3];
+      const closeParen = this.tokens[index + 4];
+      const paramName = this.tokens[index + 5];
+      const paramColon = this.tokens[index + 6];
+      if (
+        word?.kind === "Identifier" &&
+        wordColon?.kind === "Colon" &&
+        closeParen?.kind === "RParen" &&
+        paramName?.kind === "Identifier" &&
+        paramColon?.kind === "Colon"
+      ) {
+        hasTypedParam = true;
+      } else {
+        return false;
+      }
     } else if (firstArg.kind === "Colon") {
       // An unnamed typed parameter, such as `(:float)`.
       hasTypedParam = true;
@@ -1075,6 +1094,9 @@ class Parser {
         if (token.text === "assert" && this.check("Colon")) {
           return this.parseAssertColonExpr(pos);
         }
+        if (token.text === "logic" && this.check("LBrace")) {
+          return this.parseLogicCoerceExpr(pos);
+        }
         return { kind: "Identifier", name: token.text, pos };
       }
       case "Keyword":
@@ -1260,6 +1282,9 @@ class Parser {
   private parseArrayLiteral(): Expr {
     const pos = this.posOf(this.current());
     this.advance(); // 'array'
+    if (this.check("Colon")) {
+      return this.parseArrayColonBlock(pos);
+    }
     this.expect("LBrace", "expected \"{\" after \"array\"");
     const elements: Expr[] = [];
     if (!this.check("RBrace")) {
@@ -1270,6 +1295,18 @@ class Parser {
       }
     }
     this.expect("RBrace", "expected \"}\" to close an array literal");
+    return { kind: "ArrayLiteral", elements, pos };
+  }
+
+  /**
+   * Parses `array:` followed by an indented block. Each statement in
+   * the block becomes one array element. This is an alternative to
+   * `array{...}` used across several test fixtures.
+   */
+  private parseArrayColonBlock(pos: Pos): Expr {
+    this.advance(); // Colon
+    const block = this.parseBlockBody();
+    const elements = block.kind === "Block" ? block.body : [block];
     return { kind: "ArrayLiteral", elements, pos };
   }
 
@@ -1304,6 +1341,17 @@ class Parser {
     }
     this.expect("RBrace", "expected \"}\" to close an option literal");
     return { kind: "OptionLiteral", value, pos };
+  }
+
+  /**
+   * Parses `logic{ expr }`. This converts a `<decides>` expression to
+   * `true` on success or `false` on failure. See 02_primitives.md.
+   */
+  private parseLogicCoerceExpr(pos: Pos): Expr {
+    this.advance(); // '{'
+    const value = this.parseRange();
+    this.expect("RBrace", "expected \"}\" to close a logic coercion");
+    return { kind: "LogicCoerceExpr", value, pos };
   }
 
   // --- Control-flow expressions ----------------------------------------
@@ -1784,6 +1832,12 @@ class Parser {
           this.advance(); // Colon
           ptype = this.parseType();
         } else {
+          if (this.looksLikeQualifierPrefix()) {
+            // A qualifier prefix, such as `(local:)`, can disambiguate
+            // a parameter name. It carries no run-time effect, so the
+            // parser skips it here too.
+            this.skipQualifierPrefix();
+          }
           pname = this.expectIdentifierText();
           if (this.check("LParen")) {
             // A function-typed parameter, written with call syntax, such
