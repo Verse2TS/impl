@@ -189,10 +189,11 @@ class Parser {
    * as `Pair(t:type, u:type) := class { ... }`. This shape names a
    * generic class, struct, or interface. A plain parameter list
    * followed by `:=` marks this shape; a plain call does not have a
-   * parameter list at all.
+   * parameter list at all. A name attribute, such as `<public>`, may
+   * sit between the name and the parameter list.
    */
   private looksLikeParametricDef(): boolean {
-    let index = this.pos + 1;
+    let index = this.pos + this.offsetAfterNameAttributes();
     if (this.tokens[index]?.kind !== "LParen") {
       return false;
     }
@@ -527,6 +528,7 @@ class Parser {
     if (this.check("Identifier") && this.looksLikeParametricDef()) {
       const pos = this.posOf(this.current());
       const name = this.advance().text;
+      this.skipClassAttributes(); // discard a name attribute, e.g. `<public>`
       const typeParams = this.parseTypeParamNames();
       this.expect("ColonEquals", "expected \":=\" after a parametric definition's parameter list");
       const value = this.attachTrailingColonBlock(this.parseRange());
@@ -1306,6 +1308,18 @@ class Parser {
 
   // --- Control-flow expressions ----------------------------------------
 
+  // Parse the branch after an `else` keyword in the colon form of `if`.
+  // An `else` can chain straight to another `if`, with no colon
+  // between them, for example `else if(Cond):`. Otherwise, `else`
+  // needs its own colon and indented block body.
+  private parseElseBranch(): Expr {
+    if (this.checkKeyword("if")) {
+      return this.parseIf();
+    }
+    this.expect("Colon", "expected \":\" after \"else\"");
+    return this.parseBlockBody();
+  }
+
   private parseIf(): Expr {
     const pos = this.posOf(this.current());
     this.advance(); // 'if'
@@ -1321,8 +1335,7 @@ class Parser {
         thenBranch = this.parseBlockBody();
         if (this.checkKeyword("else")) {
           this.advance();
-          this.expect("Colon", "expected \":\" after \"else\"");
-          elseBranch = this.parseBlockBody();
+          elseBranch = this.parseElseBranch();
         }
       } else {
         // No `then:` clause. The condition runs for its own effect;
@@ -1330,8 +1343,7 @@ class Parser {
         thenBranch = { kind: "Block", body: [], pos };
         if (this.checkKeyword("else")) {
           this.advance();
-          this.expect("Colon", "expected \":\" after \"else\"");
-          elseBranch = this.parseBlockBody();
+          elseBranch = this.parseElseBranch();
         }
       }
     } else {
@@ -1362,8 +1374,7 @@ class Parser {
         thenBranch = this.parseBlockBody();
         if (this.checkKeyword("else")) {
           this.advance();
-          this.expect("Colon", "expected \":\" after \"else\"");
-          elseBranch = this.parseBlockBody();
+          elseBranch = this.parseElseBranch();
         }
       } else if (this.check("LBrace")) {
         // `if (Cond) { ... }` form. A brace body follows directly,
@@ -1829,6 +1840,9 @@ class Parser {
   private parseClassDecl(): Expr {
     const pos = this.posOf(this.current());
     this.advance(); // 'class'
+    // A class attribute, such as `<concrete>` or `<final>`, can sit
+    // before the base-class list, for example `class<final>(Base):`.
+    this.skipClassAttributes();
     let base: Expr | null = null;
     const interfaces: Expr[] = [];
     if (this.check("LParen")) {
@@ -1872,6 +1886,19 @@ class Parser {
     const pos = this.posOf(this.current());
     this.advance(); // 'interface'
     this.skipClassAttributes();
+    // An interface can list base interfaces in parens, for example
+    // `interface<computes>(i1){}`. This parser does not model
+    // interface inheritance yet, so it parses and discards the list;
+    // `InterfaceDecl` does not carry a `base` field.
+    if (this.check("LParen")) {
+      this.advance();
+      this.parseStatement();
+      while (this.check("Comma")) {
+        this.advance();
+        this.parseStatement();
+      }
+      this.expect("RParen", "expected \")\" to close a base interface list");
+    }
     const members = this.parseMemberBody();
     return { kind: "InterfaceDecl", members, pos };
   }
@@ -1920,10 +1947,25 @@ class Parser {
             this.fail("inconsistent indentation inside a member body", token);
           }
           members.push(this.parseMember());
+          // A line can hold several members, joined with ";". Consume
+          // them here so the column check only applies to line starts.
+          while (this.check("Semicolon")) {
+            this.advance();
+            this.skipNewlines();
+            if (this.check("BlockEnd")) {
+              break;
+            }
+            members.push(this.parseMember());
+          }
           this.skipNewlines();
         }
         this.expect("BlockEnd", "expected the end of an indented member body");
         return members;
+      }
+      if (this.check("Newline")) {
+        // A colon with no indented body, and no same-line member,
+        // declares a class, struct, or interface with no members.
+        return [];
       }
       return [this.parseMember()];
     }
@@ -1970,7 +2012,9 @@ class Parser {
     this.expect("Colon", "expected \":\" after a field name");
     const type = this.parseType();
     let defaultValue: Expr | null = null;
-    if (this.check("Equals")) {
+    // A field's default value follows "=" or ":="; both introduce
+    // the same kind of value, the same way a function body does.
+    if (this.check("Equals") || this.check("ColonEquals")) {
       this.advance();
       defaultValue = this.parseRange();
     }
@@ -2087,9 +2131,12 @@ export function parse(source: string): Program {
  * or code known-broken here; this transpiler skips their bodies.
  * `verse_vm_only` marks code for the Verse VM; this transpiler
  * keeps it, since it targets Verse VM semantics.
+ * `auto_qualify_todo` marks code that the corpus's identifier
+ * qualifier tool cannot rewrite; this transpiler does not run that
+ * tool, so it keeps the wrapped code as-is.
  */
 const HARNESS_SKIP_NAMES = new Set(["bp_vm_only", "verse_vm_todo"]);
-const HARNESS_INLINE_NAMES = new Set(["verse_vm_only"]);
+const HARNESS_INLINE_NAMES = new Set(["verse_vm_only", "auto_qualify_todo"]);
 
 /**
  * Removes or inlines a test-harness macro call written as a bare
@@ -2126,6 +2173,29 @@ function rewriteHarnessMacroList(list: Expr[]): Expr[] {
     ) {
       if (HARNESS_INLINE_NAMES.has(item.callee.name)) {
         result.push((item.args[0] as Arg).value);
+      }
+      continue;
+    }
+    // Same-line brace form with no space, `name{ Field := Value }`,
+    // parses as an archetype instantiation instead of a call, since
+    // its body looks like `Field := Value` pairs. Rebuild each field
+    // as a `DefinitionExpr`, so the wrapped statements keep their
+    // meaning.
+    if (
+      item.kind === "ArchetypeExpr" &&
+      item.type.kind === "Identifier" &&
+      (HARNESS_SKIP_NAMES.has(item.type.name) || HARNESS_INLINE_NAMES.has(item.type.name))
+    ) {
+      if (HARNESS_INLINE_NAMES.has(item.type.name)) {
+        for (const field of item.fields) {
+          result.push({
+            kind: "DefinitionExpr",
+            name: field.name,
+            type: null,
+            value: field.value,
+            pos: item.pos,
+          });
+        }
       }
       continue;
     }
