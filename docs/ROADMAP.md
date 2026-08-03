@@ -110,7 +110,7 @@ Conformance targets: tests under `Tests/Coroutines/`.
 
 ## M7 — Conformance sweep
 
-Status: in progress. The sweep tool is done. Eleven defect-fix loops are complete. Of 594 corpus files, 381 are green (PASS or PASS_EXPECT) and 43 are platform-only skips. The report in `docs/CONFORMANCE.md` lists the open groups.
+Status: in progress. The sweep tool is done. Fifteen defect-fix loops are complete. Of 594 corpus files, 389 are green (PASS or PASS_EXPECT) and 56 are platform or DSL skips. The report in `docs/CONFORMANCE.md` lists the open groups.
 
 Deliverables:
 
