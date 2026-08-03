@@ -238,6 +238,7 @@ class Emitter {
     const functionDecls: string[] = [];
     const suspendsNames: string[] = [];
     const otherItems: Expr[] = [];
+    const parametricInterfaceDecls: string[] = [];
     for (const item of program.body) {
       if (item.kind === "FunctionDef") {
         functionDecls.push(this.emitFunctionDef(item));
@@ -249,6 +250,15 @@ class Emitter {
           item.value.kind === "ClassDecl" ||
           item.value.kind === "InterfaceDecl")
       ) {
+        if (item.value.kind === "InterfaceDecl" && this.parametricNames.has(item.name)) {
+          // A parametric interface, such as
+          // `Foo(t:type):= interface { ... }`, has no runtime
+          // fields or methods. A call that instantiates it, such as
+          // `Foo(int)`, still needs some value for the identifier to
+          // resolve to. An empty object stands in for the erased
+          // type argument.
+          parametricInterfaceDecls.push(`const ${item.name} = {};`);
+        }
         // A struct, enum, class, or interface definition is a
         // compile-time declaration. Its metadata is already captured
         // by `registerFunctions`. Class bodies emit separately,
@@ -269,6 +279,10 @@ class Emitter {
       lines.push("");
     }
     for (const decl of classDecls) {
+      lines.push(decl);
+      lines.push("");
+    }
+    for (const decl of parametricInterfaceDecls) {
       lines.push(decl);
       lines.push("");
     }
@@ -714,8 +728,6 @@ class Emitter {
       case "DeferExpr":
         defers.push(expr.body);
         return ["return undefined;"];
-      case "ForExpr":
-        return [this.emitForStatement(expr), "return undefined;"];
       case "LoopExpr":
         return [this.emitLoopStatement(expr), "return undefined;"];
       case "BreakExpr":
@@ -725,6 +737,9 @@ class Emitter {
       case "IfExpr":
         return [this.emitIfStatement(expr, true, defers)];
       default:
+        // A `for` in tail position is an expression. It gives the
+        // array it built. Route it through `headExpr` so the caller
+        // gets that array, not `undefined`.
         return [`return ${this.headExpr(expr)};`];
     }
   }

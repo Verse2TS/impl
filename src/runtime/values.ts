@@ -95,7 +95,26 @@ function isPlainDataObject(value: unknown): value is Record<string, unknown> {
  * value-type equality (chapter 09). Maps are not compared here; use
  * `VMap.get` for structural key lookup.
  */
+/**
+ * Tells whether `value` is one of the "empty" forms that Verse
+ * treats as equal to `logic(false)`: `void` (`{}`, which the
+ * emitter gives as `undefined`), an empty tuple, an empty array, an
+ * empty `VMap`, or an empty string. Verse's `logic` type overlaps
+ * with these shapes, so `X = Y` can hold across them.
+ */
+function isEmptyFalseLike(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value === "string") return value.length === 0;
+  if (Array.isArray(value)) return value.length === 0;
+  if (value instanceof VTuple) return value.items.length === 0;
+  if (value instanceof VMap) return value.Length === 0;
+  return false;
+}
+
 export function structuralEquals(left: unknown, right: unknown): boolean {
+  if (left === false && isEmptyFalseLike(right)) return true;
+  if (right === false && isEmptyFalseLike(left)) return true;
+
   if (typeof left === "number" || typeof right === "number") {
     if (typeof left !== "number" || typeof right !== "number") {
       return false;

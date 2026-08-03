@@ -180,6 +180,39 @@ export function tokenize(source: string): Token[] {
     const start = pos;
     let isFloat = false;
 
+    if (current() === "0" && (peek(1) === "o" || peek(1) === "O")) {
+      // A `char` code point: `0o` followed by exactly two hex
+      // digits, one byte. Example: `0o65` is `'e'`.
+      const startLine2 = line;
+      const startColumn2 = column;
+      advance();
+      advance();
+      let hex = "";
+      while (hex.length < 2 && isHexDigit(current())) {
+        hex += current();
+        advance();
+      }
+      const codePoint = Number.parseInt(hex, 16);
+      push("Char", String.fromCodePoint(codePoint), startLine2, startColumn2);
+      return;
+    }
+    if (current() === "0" && (peek(1) === "u" || peek(1) === "U")) {
+      // A `char32` code point: `0u` followed by up to six hex
+      // digits, a full Unicode code point. Example: `0u00E9` is
+      // `'é'`.
+      const startLine2 = line;
+      const startColumn2 = column;
+      advance();
+      advance();
+      let hex = "";
+      while (hex.length < 6 && isHexDigit(current())) {
+        hex += current();
+        advance();
+      }
+      const codePoint = Number.parseInt(hex, 16);
+      push("Char", String.fromCodePoint(codePoint), startLine2, startColumn2);
+      return;
+    }
     if (current() === "0" && (peek(1) === "x" || peek(1) === "X")) {
       advance();
       advance();
