@@ -291,6 +291,30 @@ class Parser {
   }
 
   /**
+   * Consumes an attribute's optional argument list, such as
+   * `(GetI)` in `<getter(GetI)>`. The transpiler does not run
+   * custom accessors; it only needs to skip past the parentheses.
+   */
+  private skipAttributeArgs(): void {
+    if (!this.check("LParen")) {
+      return;
+    }
+    this.advance();
+    let depth = 1;
+    while (depth > 0) {
+      if (this.check("EOF")) {
+        this.fail("expected \")\" to close an attribute's argument list");
+      }
+      if (this.check("LParen")) {
+        depth += 1;
+      } else if (this.check("RParen")) {
+        depth -= 1;
+      }
+      this.advance();
+    }
+  }
+
+  /**
    * Parses zero or more `<attr>` markers that follow a function name
    * and precede its parameter list, for example `f<public>(x:int)`.
    * The parser accepts and records these attributes.
@@ -300,6 +324,7 @@ class Parser {
     while (this.check("Less")) {
       this.advance();
       attributes.push(this.expectIdentifierText());
+      this.skipAttributeArgs();
       this.expect("Greater", "expected \">\" to close a name attribute");
     }
     return attributes;
@@ -401,9 +426,6 @@ class Parser {
     } else {
       return false;
     }
-    if (requireTypedParam && !hasTypedParam) {
-      return false;
-    }
     let depth = 0;
     for (;;) {
       const token = this.tokens[index];
@@ -418,6 +440,29 @@ class Parser {
           const after = this.tokens[index + 1];
           if (!after) {
             return false;
+          }
+          if (requireTypedParam && !hasTypedParam) {
+            // An empty, untyped parameter list, such as `Suspend()`.
+            // This only reads as a nested definition when a return
+            // type follows, possibly after an effect list, such as
+            // `Suspend()<suspends>:false`. Otherwise it stays
+            // ambiguous with a comparison and reads as a call.
+            let scan = index + 1;
+            while (this.tokens[scan]?.kind === "Less") {
+              scan += 1;
+              while (this.tokens[scan] && this.tokens[scan]!.kind !== "Greater") {
+                if (this.tokens[scan]!.kind === "EOF") {
+                  return false;
+                }
+                scan += 1;
+              }
+              if (!this.tokens[scan]) {
+                return false;
+              }
+              scan += 1; // Greater
+            }
+            const afterEffects = this.tokens[scan];
+            return !!afterEffects && afterEffects.kind === "Colon";
           }
           if (requireTypedParam) {
             // A nested definition must carry an explicit return type
@@ -1284,8 +1329,17 @@ class Parser {
     this.advance(); // 'for'
     this.expect("LParen", "expected \"(\" after \"for\"");
     let binder: string | null = null;
+    let keyBinder: string | null = null;
     let source: Expr;
-    if (this.check("Identifier") && this.checkAt(1, "Colon")) {
+    if (this.check("Identifier") && this.checkAt(1, "Arrow")) {
+      // The pair form, `Key -> Value : Source`, binds both the
+      // key/index and the value.
+      keyBinder = this.advance().text;
+      this.advance(); // Arrow
+      binder = this.expectIdentifierText();
+      this.expect("Colon", "expected \":\" after a for header's value binder");
+      source = this.parseRange();
+    } else if (this.check("Identifier") && this.checkAt(1, "Colon")) {
       binder = this.advance().text;
       this.advance(); // Colon
       source = this.parseRange();
@@ -1309,7 +1363,7 @@ class Parser {
     } else {
       body = this.parseStatement();
     }
-    return { kind: "ForExpr", binder, source, filters, body, pos };
+    return { kind: "ForExpr", binder, keyBinder, source, filters, body, pos };
   }
 
   private parseLoop(): Expr {
@@ -1384,12 +1438,33 @@ class Parser {
 
   /** Parses the raw item list of a colon-introduced block body. */
   private parseBlockItemsAlwaysWrapped(): Expr[] {
+    if (this.check("Newline") && this.checkAt(1, "LBrace")) {
+      // A brace body can start on the line after "=", such as
+      // `F():void =\n{ ... }`. Skip the newline before the brace.
+      this.advance();
+    }
     if (this.check("BlockStart")) {
       this.advance();
       const items: Expr[] = [];
       let expectedColumn: number | null = null;
+      const columnStack: number[] = [];
       this.skipNewlines();
-      while (!this.check("BlockEnd")) {
+      for (;;) {
+        if (this.check("BlockStart")) {
+          this.advance();
+          columnStack.push(expectedColumn ?? 0);
+          expectedColumn = null;
+          continue;
+        }
+        if (this.check("BlockEnd") && columnStack.length > 0) {
+          this.advance();
+          expectedColumn = columnStack.pop() ?? null;
+          this.skipNewlines();
+          continue;
+        }
+        if (this.check("BlockEnd")) {
+          break;
+        }
         const token = this.current();
         if (expectedColumn === null) {
           expectedColumn = token.column;
@@ -1397,6 +1472,16 @@ class Parser {
           this.fail("inconsistent indentation inside a block", token);
         }
         items.push(this.parseStatement());
+        // A line can hold several statements, joined with ";". Consume
+        // them here so the column check only applies to line starts.
+        while (this.check("Semicolon")) {
+          this.advance();
+          this.skipNewlines();
+          if (this.check("BlockEnd")) {
+            break;
+          }
+          items.push(this.parseStatement());
+        }
         this.skipNewlines();
       }
       this.expect("BlockEnd", "expected the end of an indented block");
@@ -1608,7 +1693,9 @@ class Parser {
     }
 
     let body: Expr | null = null;
-    if (this.check("Equals")) {
+    // A function body starts with "=". Verse also allows ":=" here;
+    // both introduce the same kind of body.
+    if (this.check("Equals") || this.check("ColonEquals")) {
       this.advance();
       body = this.parseBlockBody();
     }
@@ -1676,8 +1763,24 @@ class Parser {
         this.advance();
         const members: Expr[] = [];
         let expectedColumn: number | null = null;
+        const columnStack: number[] = [];
         this.skipNewlines();
-        while (!this.check("BlockEnd")) {
+        for (;;) {
+          if (this.check("BlockStart")) {
+            this.advance();
+            columnStack.push(expectedColumn ?? 0);
+            expectedColumn = null;
+            continue;
+          }
+          if (this.check("BlockEnd") && columnStack.length > 0) {
+            this.advance();
+            expectedColumn = columnStack.pop() ?? null;
+            this.skipNewlines();
+            continue;
+          }
+          if (this.check("BlockEnd")) {
+            break;
+          }
           const token = this.current();
           if (expectedColumn === null) {
             expectedColumn = token.column;
@@ -1726,6 +1829,7 @@ class Parser {
     while (this.check("Less")) {
       this.advance();
       attributes.push(this.expectIdentifierText());
+      this.skipAttributeArgs();
       this.expect("Greater", "expected \">\" to close a method attribute");
     }
     if (this.check("LParen")) {
@@ -1790,8 +1894,24 @@ class Parser {
     if (this.check("BlockStart")) {
       this.advance();
       let expectedColumn: number | null = null;
+      const columnStack: number[] = [];
       this.skipNewlines();
-      while (!this.check("BlockEnd")) {
+      for (;;) {
+        if (this.check("BlockStart")) {
+          this.advance();
+          columnStack.push(expectedColumn ?? 0);
+          expectedColumn = null;
+          continue;
+        }
+        if (this.check("BlockEnd") && columnStack.length > 0) {
+          this.advance();
+          expectedColumn = columnStack.pop() ?? null;
+          this.skipNewlines();
+          continue;
+        }
+        if (this.check("BlockEnd")) {
+          break;
+        }
         const token = this.current();
         if (expectedColumn === null) {
           expectedColumn = token.column;
@@ -1802,7 +1922,9 @@ class Parser {
         this.skipNewlines();
       }
       this.expect("BlockEnd", "expected the end of an indented module body");
-    } else {
+    } else if (!this.check("Newline") && !this.check("EOF")) {
+      // A module with no members has nothing after its colon, such as
+      // `module:` at the end of a line with no indented body.
       members.push(this.parseModuleMember());
     }
     return { kind: "ModuleDecl", members, pos };

@@ -351,8 +351,20 @@ export function* query<T>(value: T | false | VOption<T>): Computation<T> {
  * A Verse `map`. It keeps entries in insertion order, and it looks up
  * keys by structural equality, not by reference.
  */
-export class VMap<K, V> {
-  #entries: Array<[K, V]>;
+/**
+ * Gives `[key, value]` pairs for the `Key -> Value : Source` for
+ * header. An array's key is its index, given as a `bigint` so it
+ * matches Verse's `int` type. A `VMap`'s `entries()` already gives
+ * the right key type, so it passes through unchanged.
+ */
+export function pairEntries<K, V>(source: V[] | VMap<K, V>): Array<[K | bigint, V]> {
+  if (source instanceof VMap) {
+    return source.entries();
+  }
+  return source.map((value, index) => [BigInt(index), value]);
+}
+
+export class VMap<K, V> {  #entries: Array<[K, V]>;
 
   constructor(entries: ReadonlyArray<readonly [K, V]>) {
     // A map keeps unique keys. A later entry overwrites an earlier

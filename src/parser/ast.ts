@@ -336,6 +336,9 @@ export interface IfExpr {
 export interface ForExpr {
   kind: "ForExpr";
   binder: string | null;
+  /** The key/index name in a `Key -> Value : Source` header. Null when
+   * the header does not use the pair form. */
+  keyBinder: string | null;
   source: Expr;
   filters: Expr[];
   body: Expr;

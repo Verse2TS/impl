@@ -464,12 +464,22 @@ export function tokenize(source: string): Token[] {
             column: tokenColumn,
           });
         } else if (width === top) {
-          tokens.push({
-            kind: "Newline",
-            text: "",
-            line: tokenLine,
-            column: tokenColumn,
-          });
+          // A line that ends with "and" or "or" continues onto the
+          // next line at the same column. Suppress the Newline so the
+          // parser reads both lines as one expression.
+          const last = tokens[tokens.length - 1];
+          const continuesExpr =
+            last !== undefined &&
+            last.kind === "Keyword" &&
+            (last.text === "and" || last.text === "or");
+          if (!continuesExpr) {
+            tokens.push({
+              kind: "Newline",
+              text: "",
+              line: tokenLine,
+              column: tokenColumn,
+            });
+          }
         } else {
           while (indentStack.length > 0 && (indentStack[indentStack.length - 1] ?? 0) > width) {
             indentStack.pop();

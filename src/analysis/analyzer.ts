@@ -281,6 +281,11 @@ class Analyzer {
         this.analyzeFunctionDef(member, classScope);
       } else if (member.kind === "FieldDecl") {
         if (member.default !== null) this.walk(member.default, classScope, false);
+      } else if (member.kind === "Block") {
+        // A bare `block:` member runs at construction time. Give it
+        // its own scope so a local it defines does not leak to
+        // sibling blocks or methods.
+        this.walk(member, new Scope(classScope), false);
       }
     }
   }
@@ -772,6 +777,9 @@ class Analyzer {
   walkFor(expr: ForExpr, scope: Scope, failureCtx: boolean): void {
     const forScope = new Scope(scope);
     this.walk(expr.source, forScope, true);
+    if (expr.keyBinder !== null) {
+      this.declare(forScope, expr.keyBinder, expr.pos, false);
+    }
     if (expr.binder !== null) {
       this.declare(forScope, expr.binder, expr.pos, false);
     }

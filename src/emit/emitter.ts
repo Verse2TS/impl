@@ -60,6 +60,9 @@ interface ClassInfo {
   ownMethods: FunctionDef[];
   /** Every method name, own and inherited, mapped to its `<decides>` flag. */
   mergedMethods: Map<string, { decides: boolean }>;
+  /** Bare `block:` members, declared directly in this class. Each
+   * runs once, in order, when an instance is constructed. */
+  ownBlocks: Array<Expr & { kind: "Block" }>;
 }
 
 /** The class context active while emitting one method body. */
@@ -164,6 +167,7 @@ class Emitter {
       baseIdent: string | null;
       fields: FieldDecl[];
       methods: FunctionDef[];
+      blocks: Array<Expr & { kind: "Block" }>;
     }
     const raw = new Map<string, RawClass>();
     for (const item of program.body) {
@@ -174,7 +178,8 @@ class Emitter {
         const baseIdent = baseExpr !== null && baseExpr.kind === "Identifier" ? baseExpr.name : null;
         const fields = decl.members.filter((m): m is FieldDecl => m.kind === "FieldDecl");
         const methods = decl.members.filter((m): m is FunctionDef => m.kind === "FunctionDef");
-        raw.set(item.name, { isInterface: decl.kind === "InterfaceDecl", baseIdent, fields, methods });
+        const blocks = decl.members.filter((m): m is Expr & { kind: "Block" } => m.kind === "Block");
+        raw.set(item.name, { isInterface: decl.kind === "InterfaceDecl", baseIdent, fields, methods, blocks });
         if (decl.kind === "InterfaceDecl") this.interfaceNames.add(item.name);
       }
     }
@@ -221,6 +226,7 @@ class Emitter {
         mergedFields: mergedFieldsOf(name),
         ownMethods: r.methods,
         mergedMethods: mergedMethodsOf(name),
+        ownBlocks: r.blocks,
       });
     }
   }
@@ -312,16 +318,25 @@ class Emitter {
     for (const field of info.ownFields) {
       inner.push(`${field.name};`);
     }
+    const fieldMap = new Map(info.mergedFields.map((f) => [f.name, { mutable: f.mutable }]));
+    const previousClass = this.currentClass;
+    this.currentClass = { fields: fieldMap, methods: info.mergedMethods };
+
     const ctorLines: string[] = [];
     if (info.baseName !== null) ctorLines.push("super(fields);");
     for (const field of info.ownFields) {
       ctorLines.push(`this.${field.name} = fields.${field.name};`);
     }
+    if (info.ownBlocks.length > 0) {
+      // A block's statements can use "Self" or "set" on a field,
+      // both of which read the "$self" name that a method body uses.
+      ctorLines.push("const $self = this;");
+    }
+    for (const block of info.ownBlocks) {
+      ctorLines.push(...this.emitClassBlockStatements(block));
+    }
     inner.push(`constructor(fields) {\n${indent(ctorLines.join("\n"), 1)}\n}`);
 
-    const fieldMap = new Map(info.mergedFields.map((f) => [f.name, { mutable: f.mutable }]));
-    const previousClass = this.currentClass;
-    this.currentClass = { fields: fieldMap, methods: info.mergedMethods };
     for (const method of info.ownMethods) {
       inner.push(this.emitMethod(method));
     }
@@ -491,6 +506,25 @@ class Emitter {
       lines.push("return undefined;");
     }
     return { body: lines, defers };
+  }
+
+  /**
+   * Emits a class's bare `block:` member as constructor statements.
+   * The block runs for effect only; the transpiler discards its
+   * final value, since a `block:` member declares no field.
+   */
+  private emitClassBlockStatements(block: Expr & { kind: "Block" }): string[] {
+    const defers: Expr[] = [];
+    const lines: string[] = [];
+    for (const stmt of block.body) {
+      lines.push(...this.emitStatement(stmt, defers));
+    }
+    if (defers.length > 0) {
+      for (const defer of [...defers].reverse()) {
+        lines.push(this.emitDiscardStatement(defer));
+      }
+    }
+    return lines;
   }
 
   /**
@@ -756,7 +790,11 @@ class Emitter {
     const binder = expr.binder ?? this.fresh("item");
     const arrName = this.fresh("arr");
     const lines: string[] = [`const ${arrName} = [];`];
-    lines.push(`for (const ${binder} of ${iterable}) {`);
+    if (expr.keyBinder !== null) {
+      lines.push(`for (const [${expr.keyBinder}, ${binder}] of rt.pairEntries(${iterable})) {`);
+    } else {
+      lines.push(`for (const ${binder} of ${iterable}) {`);
+    }
     const inner: string[] = [];
     for (const filter of expr.filters) {
       const tmp = this.fresh("f");
@@ -788,7 +826,11 @@ class Emitter {
     }
     const binder = expr.binder ?? this.fresh("item");
     const lines: string[] = [];
-    lines.push(`for (const ${binder} of ${iterable}) {`);
+    if (expr.keyBinder !== null) {
+      lines.push(`for (const [${expr.keyBinder}, ${binder}] of rt.pairEntries(${iterable})) {`);
+    } else {
+      lines.push(`for (const ${binder} of ${iterable}) {`);
+    }
     const inner: string[] = [];
     for (const filter of expr.filters) {
       const tmp = this.fresh("f");
