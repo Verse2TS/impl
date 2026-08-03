@@ -49,20 +49,6 @@ const ONE_CHAR_OPERATORS: Readonly<Record<string, TokenKind>> = {
   "}": "RBrace",
 };
 
-/** Bracket kinds that open a group and suspend indentation tracking. */
-const OPEN_BRACKETS: ReadonlySet<TokenKind> = new Set([
-  "LParen",
-  "LBracket",
-  "LBrace",
-]);
-
-/** Bracket kinds that close a group. */
-const CLOSE_BRACKETS: ReadonlySet<TokenKind> = new Set([
-  "RParen",
-  "RBracket",
-  "RBrace",
-]);
-
 function isDigit(char: string | undefined): boolean {
   return char !== undefined && char >= "0" && char <= "9";
 }
@@ -102,14 +88,24 @@ export function tokenize(source: string): Token[] {
   let line = 1;
   let column = 1;
 
-  // The bracket depth counts open `(`, `[`, `{` minus closed ones.
-  // Indentation tracking is active only while this is zero.
-  let bracketDepth = 0;
+  // The suppress depth counts open `(` and `[`, minus closed ones.
+  // It also counts a `{` that opens while already suppressed, so
+  // brackets fully suppress indentation tracking, even around any
+  // braces nested inside them. Indentation tracking is active only
+  // while this is zero.
+  let suppressDepth = 0;
 
-  // The indentation stack. It starts empty; the first real line of
-  // input sets the baseline width.
+  // The indentation stack of the current active region: the
+  // top-level region, or an open brace region. It starts empty; the
+  // first real line of input in the region sets the baseline width.
   let indentStack: number[] = [0];
   let baselineSet = false;
+
+  // Saved indentation state for each open brace region, outermost
+  // first. A `{` that starts a new region pushes the current state
+  // here and resets `indentStack`/`baselineSet` for its own body. A
+  // `}` that closes a region pops the saved state back.
+  const braceFrames: Array<{ indentStack: number[]; baselineSet: boolean }> = [];
 
   // True when the next real token starts a physical line and must
   // be compared against the indentation stack. Blank lines and
@@ -138,11 +134,43 @@ export function tokenize(source: string): Token[] {
   }
 
   function push(kind: TokenKind, text: string, startLine: number, startColumn: number): void {
+    if (kind === "RBrace" && suppressDepth === 0 && braceFrames.length > 0) {
+      // Close any synthetic blocks still open in this brace region
+      // before the "}" token itself, so the parser sees them close
+      // in the right order. The region's own baseline (index 0)
+      // does not get a BlockEnd; nothing opened it with BlockStart.
+      while (indentStack.length > 1) {
+        indentStack.pop();
+        tokens.push({ kind: "BlockEnd", text: "", line: startLine, column: startColumn });
+      }
+      const saved = braceFrames.pop();
+      if (saved !== undefined) {
+        indentStack = saved.indentStack;
+        baselineSet = saved.baselineSet;
+      }
+      tokens.push({ kind, text, line: startLine, column: startColumn });
+      return;
+    }
+
     tokens.push({ kind, text, line: startLine, column: startColumn });
-    if (OPEN_BRACKETS.has(kind)) {
-      bracketDepth += 1;
-    } else if (CLOSE_BRACKETS.has(kind)) {
-      bracketDepth -= 1;
+
+    if (kind === "LParen" || kind === "LBracket") {
+      suppressDepth += 1;
+    } else if (kind === "RParen" || kind === "RBracket") {
+      suppressDepth -= 1;
+    } else if (kind === "LBrace") {
+      if (suppressDepth > 0) {
+        // A brace nested inside brackets stays fully suppressed.
+        suppressDepth += 1;
+      } else {
+        // Start a new indentation region for the brace body.
+        braceFrames.push({ indentStack, baselineSet });
+        indentStack = [];
+        baselineSet = false;
+      }
+    } else if (kind === "RBrace") {
+      // Reached only when suppressDepth > 0: a suppressed brace closes.
+      suppressDepth -= 1;
     }
   }
 
@@ -460,7 +488,7 @@ export function tokenize(source: string): Token[] {
 
     if (char === "\n") {
       advance();
-      if (bracketDepth === 0) {
+      if (suppressDepth === 0) {
         atLineStart = true;
       }
       continue;
@@ -477,51 +505,57 @@ export function tokenize(source: string): Token[] {
     }
 
     // Reached real content. Compare indentation if this is the
-    // start of a physical line at bracket depth 0.
-    if (bracketDepth === 0 && atLineStart) {
-      const width = column - 1;
+    // start of a physical line while indentation tracking is active.
+    if (suppressDepth === 0 && atLineStart) {
       atLineStart = false;
-      const tokenLine = line;
-      const tokenColumn = column;
-      if (!baselineSet) {
-        baselineSet = true;
-        indentStack = [width];
+      if (char === "}") {
+        // A "}" never opens or closes a synthetic block by its own
+        // column. Closing the brace region flushes any open blocks;
+        // see `push`. Skip the width comparison here.
       } else {
-        const top = indentStack[indentStack.length - 1] ?? 0;
-        if (width > top) {
-          indentStack.push(width);
-          tokens.push({
-            kind: "BlockStart",
-            text: "",
-            line: tokenLine,
-            column: tokenColumn,
-          });
-        } else if (width === top) {
-          // A line that ends with "and" or "or" continues onto the
-          // next line at the same column. Suppress the Newline so the
-          // parser reads both lines as one expression.
-          const last = tokens[tokens.length - 1];
-          const continuesExpr =
-            last !== undefined &&
-            last.kind === "Keyword" &&
-            (last.text === "and" || last.text === "or");
-          if (!continuesExpr) {
-            tokens.push({
-              kind: "Newline",
-              text: "",
-              line: tokenLine,
-              column: tokenColumn,
-            });
-          }
+        const width = column - 1;
+        const tokenLine = line;
+        const tokenColumn = column;
+        if (!baselineSet) {
+          baselineSet = true;
+          indentStack = [width];
         } else {
-          while (indentStack.length > 0 && (indentStack[indentStack.length - 1] ?? 0) > width) {
-            indentStack.pop();
+          const top = indentStack[indentStack.length - 1] ?? 0;
+          if (width > top) {
+            indentStack.push(width);
             tokens.push({
-              kind: "BlockEnd",
+              kind: "BlockStart",
               text: "",
               line: tokenLine,
               column: tokenColumn,
             });
+          } else if (width === top) {
+            // A line that ends with "and" or "or" continues onto the
+            // next line at the same column. Suppress the Newline so the
+            // parser reads both lines as one expression.
+            const last = tokens[tokens.length - 1];
+            const continuesExpr =
+              last !== undefined &&
+              last.kind === "Keyword" &&
+              (last.text === "and" || last.text === "or");
+            if (!continuesExpr) {
+              tokens.push({
+                kind: "Newline",
+                text: "",
+                line: tokenLine,
+                column: tokenColumn,
+              });
+            }
+          } else {
+            while (indentStack.length > 1 && (indentStack[indentStack.length - 1] ?? 0) > width) {
+              indentStack.pop();
+              tokens.push({
+                kind: "BlockEnd",
+                text: "",
+                line: tokenLine,
+                column: tokenColumn,
+              });
+            }
           }
         }
       }

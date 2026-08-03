@@ -184,13 +184,19 @@ describe("braced blocks suspend indentation tracking", () => {
     ]);
   });
 
-  test("a braced block that spans lines still produces no synthetic tokens", () => {
+  // A brace block that spans several lines opens its own indentation
+  // region. Newline-separated statements inside it get a `Newline`
+  // token, matching the reference book's rule that fields inside
+  // multi-line braces separate by newline. See
+  // `test/lexer/brace-regions.test.ts` for the full behavior.
+  test("a braced block that spans lines emits Newline between statements", () => {
     const source = "X := {\n    A\n    B\n}";
     expect(kinds(source)).toEqual([
       "Identifier",
       "ColonEquals",
       "LBrace",
       "Identifier",
+      "Newline",
       "Identifier",
       "RBrace",
       "EOF",
