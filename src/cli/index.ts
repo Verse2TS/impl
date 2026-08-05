@@ -55,7 +55,7 @@ export async function run(argv: string[]): Promise<number> {
 
   let code: string;
   try {
-    code = transpile(source);
+    code = transpile(source, { runtimeSpecifier: RUNTIME_SPECIFIER });
   } catch (error) {
     process.stderr.write(`${(error as Error).message}\n`);
     return 1;

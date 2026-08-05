@@ -36,7 +36,7 @@ let counter = 0;
  * collide with each other.
  */
 export async function transpileAndRun(source: string): Promise<unknown> {
-  const code = transpile(source);
+  const code = transpile(source, { runtimeSpecifier: RUNTIME_SPECIFIER });
   const fixedCode = code.split(RUNTIME_SPECIFIER).join(RUNTIME_PATH);
 
   const dir = await mkdtemp(join(tmpdir(), "verse-emit-"));
@@ -62,7 +62,7 @@ export async function transpileAndRunSuspends(
   name: string,
   args: unknown[] = []
 ): Promise<unknown> {
-  const code = transpile(source);
+  const code = transpile(source, { runtimeSpecifier: RUNTIME_SPECIFIER });
   const fixedCode = code.split(RUNTIME_SPECIFIER).join(RUNTIME_PATH);
 
   const dir = await mkdtemp(join(tmpdir(), "verse-emit-"));

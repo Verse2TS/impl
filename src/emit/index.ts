@@ -6,13 +6,18 @@
 
 import { analyze } from "../analysis/index.ts";
 import { parse } from "../parser/index.ts";
-import { emitProgram } from "./emitter.ts";
+import { emitProgram, type EmitProgramOptions } from "./emitter.ts";
+
+export type { EmitProgramOptions } from "./emitter.ts";
+
+/** Options that control how `transpile` writes the output module. */
+export type TranspileOptions = EmitProgramOptions;
 
 /**
  * Transpiles Verse source text into a TypeScript module. Throws when
  * analysis reports a diagnostic.
  */
-export function transpile(source: string): string {
+export function transpile(source: string, options?: TranspileOptions): string {
   const analysis = analyze(source);
   if (analysis.diagnostics.length > 0) {
     const first = analysis.diagnostics[0];
@@ -21,5 +26,5 @@ export function transpile(source: string): string {
     );
   }
   const program = parse(source);
-  return emitProgram(program);
+  return emitProgram(program, options);
 }

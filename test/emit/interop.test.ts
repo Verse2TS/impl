@@ -20,7 +20,7 @@ import { transpileAndRun } from "./helpers.ts";
 describe("the emitted module", () => {
   test("contains an import of the runtime", () => {
     const code = transpile("42\n");
-    expect(code).toContain("../runtime/index.ts");
+    expect(code).toContain("verse2ts/runtime");
   });
 
   test("exports a main function", () => {

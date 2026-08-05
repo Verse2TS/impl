@@ -37,7 +37,7 @@ function stripUsingLines(source: string): string {
 export async function runVerseFile(path: string): Promise<void> {
   const raw = await readFile(path, "utf8");
   const source = stripUsingLines(raw);
-  const code = transpile(source);
+  const code = transpile(source, { runtimeSpecifier: RUNTIME_SPECIFIER });
   const fixedCode = code.split(RUNTIME_SPECIFIER).join(RUNTIME_PATH);
 
   const dir = await mkdtemp(join(tmpdir(), "verse-conformance-"));

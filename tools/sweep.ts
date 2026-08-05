@@ -220,7 +220,7 @@ async function checkFile(path: string): Promise<FileResult> {
 
   let code: string;
   try {
-    code = transpile(source);
+    code = transpile(source, { runtimeSpecifier: RUNTIME_SPECIFIER });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (expectsError) {

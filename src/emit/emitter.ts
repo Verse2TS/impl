@@ -73,6 +73,15 @@ interface CurrentClassContext {
   methods: Map<string, { decides: boolean }>;
 }
 
+/** Options that control how `emitProgram` writes a module. */
+export interface EmitProgramOptions {
+  /**
+   * The import specifier for the runtime module. Defaults to
+   * "verse2ts/runtime".
+   */
+  runtimeSpecifier?: string;
+}
+
 /**
  * Emits a TypeScript module for one Verse program. Tracks which
  * names are mutable (`var`) cells, and which top-level functions
@@ -288,7 +297,8 @@ class Emitter {
   }
 
   /** Emits the full module for `program`. */
-  emitProgram(program: Program): string {
+  emitProgram(program: Program, options?: EmitProgramOptions): string {
+    const runtimeSpecifier = options?.runtimeSpecifier ?? "verse2ts/runtime";
     this.registerFunctions(program);
 
     const functionDecls: string[] = [];
@@ -328,7 +338,7 @@ class Emitter {
     const topLevelCode = this.emitTopLevelSequence(otherItems);
 
     const lines: string[] = [];
-    lines.push('import * as rt from "../runtime/index.ts";');
+    lines.push(`import * as rt from "${runtimeSpecifier}";`);
     lines.push("");
     for (const decl of functionDecls) {
       lines.push(decl);
@@ -1895,6 +1905,6 @@ function escapeTemplate(text: string): string {
 }
 
 /** Emits a full TypeScript module for `program`. */
-export function emitProgram(program: Program): string {
-  return new Emitter().emitProgram(program);
+export function emitProgram(program: Program, options?: EmitProgramOptions): string {
+  return new Emitter().emitProgram(program, options);
 }
