@@ -38,6 +38,7 @@ const ONE_CHAR_OPERATORS: Readonly<Record<string, TokenKind>> = {
   "/": "Slash",
   "?": "Question",
   "^": "Caret",
+  "@": "At",
   ".": "Dot",
   ",": "Comma",
   ";": "Semicolon",

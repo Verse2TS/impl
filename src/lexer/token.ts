@@ -35,6 +35,7 @@ export type TokenKind =
   | "FatArrow"
   | "Question"
   | "Caret"
+  | "At"
   | "Dot"
   | "DotDot"
   | "Comma"

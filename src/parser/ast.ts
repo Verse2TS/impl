@@ -338,6 +338,10 @@ export interface FunctionDef {
   body: Expr | null;
   /** Attributes written right after the name, such as `<override>`. */
   attributes: string[];
+  /** True when the body is the `external {}` marker. */
+  isExternal?: boolean;
+  /** Set from a preceding `@npm(...)` attribute. */
+  npmImport?: { module: string; symbol?: string };
   pos: Pos;
 }
 

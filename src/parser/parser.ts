@@ -291,6 +291,9 @@ class Parser {
   // --- Top-level items -----------------------------------------------
 
   private parseTopLevelItem(): Expr {
+    if (this.check("At")) {
+      return this.parseNpmAttributedFunctionDef();
+    }
     if (this.check("Identifier") && this.looksLikeFunctionDef()) {
       const pos = this.posOf(this.current());
       const name = this.advance().text;
@@ -298,6 +301,49 @@ class Parser {
       return this.parseFunctionDefFrom(name, pos, attributes);
     }
     return this.parseStatement();
+  }
+
+  /**
+   * Parses a top-level `@npm(...)` attribute and the function
+   * definition it binds. The attribute names an npm module, and,
+   * for a named export, the exported symbol. The function's body
+   * must be the `external {}` marker.
+   */
+  private parseNpmAttributedFunctionDef(): FunctionDef {
+    this.advance(); // '@'
+    const attrName = this.expectIdentifierText();
+    if (attrName !== "npm") {
+      this.fail(`unknown top-level attribute "@${attrName}"`);
+    }
+    this.expect("LParen", "expected \"(\" after \"@npm\"");
+    const args: string[] = [];
+    if (!this.check("RParen")) {
+      for (;;) {
+        if (!this.check("String")) {
+          this.fail("\"@npm\" arguments must be string literals");
+        }
+        args.push(decodeEscapes(this.advance().text));
+        if (this.check("Comma")) {
+          this.advance();
+          continue;
+        }
+        break;
+      }
+    }
+    this.expect("RParen", "expected \")\" to close \"@npm\" arguments");
+    if (args.length < 1 || args.length > 2) {
+      this.fail("\"@npm\" takes one or two string arguments");
+    }
+    this.skipNewlines();
+    if (!(this.check("Identifier") && this.looksLikeFunctionDef())) {
+      this.fail("\"@npm\" must be followed by a function definition");
+    }
+    const pos = this.posOf(this.current());
+    const name = this.advance().text;
+    const attributes = this.parseNameAttributes();
+    const fn = this.parseFunctionDefFrom(name, pos, attributes);
+    fn.npmImport = { module: args[0]!, symbol: args[1] };
+    return fn;
   }
 
   /**
@@ -1879,14 +1925,39 @@ class Parser {
     }
 
     let body: Expr | null = null;
+    let isExternal = false;
     // A function body starts with "=". Verse also allows ":=" here;
-    // both introduce the same kind of body.
+    // both introduce the same kind of body. The special marker
+    // `external {}` means the body has no Verse code; the emitter
+    // must call an imported npm binding instead.
     if (this.check("Equals") || this.check("ColonEquals")) {
       this.advance();
-      body = this.parseBlockBody();
+      if (
+        this.check("Identifier") &&
+        this.current().text === "external" &&
+        this.checkAt(1, "LBrace") &&
+        this.checkAt(2, "RBrace")
+      ) {
+        this.advance(); // 'external'
+        this.advance(); // '{'
+        this.advance(); // '}'
+        isExternal = true;
+      } else {
+        body = this.parseBlockBody();
+      }
     }
 
-    return { kind: "FunctionDef", name, params, returnType, effects, body, attributes, pos };
+    return {
+      kind: "FunctionDef",
+      name,
+      params,
+      returnType,
+      effects,
+      body,
+      attributes,
+      isExternal,
+      pos,
+    };
   }
 
   // --- Declaration shells: class, struct, enum, interface, module --------
