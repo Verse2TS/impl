@@ -23,9 +23,11 @@ import type {
   IfExpr,
   LoopExpr,
   MemberExpr,
+  Param,
   Pos,
   Program,
   SetExpr,
+  TypeExpr,
   UnaryExpr,
 } from "../parser/index.ts";
 
@@ -305,8 +307,21 @@ class Emitter {
     const suspendsNames: string[] = [];
     const otherItems: Expr[] = [];
     const parametricInterfaceDecls: string[] = [];
+    const npmImportLines: string[] = [];
+    const seenNpmBindings = new Set<string>();
     for (const item of program.body) {
       if (item.kind === "FunctionDef") {
+        if (item.isExternal && item.npmImport) {
+          const importLine = this.emitNpmImportLine(item);
+          const bindingKey = `${item.npmImport.module}\u0000${item.npmImport.symbol ?? ""}`;
+          if (!seenNpmBindings.has(bindingKey)) {
+            seenNpmBindings.add(bindingKey);
+            npmImportLines.push(importLine);
+          }
+          functionDecls.push(this.emitExternalWrapper(item));
+          if (item.effects.includes("suspends")) suspendsNames.push(item.name);
+          continue;
+        }
         functionDecls.push(this.emitFunctionDef(item));
         if (item.effects.includes("suspends")) suspendsNames.push(item.name);
       } else if (
@@ -339,6 +354,9 @@ class Emitter {
 
     const lines: string[] = [];
     lines.push(`import * as rt from "${runtimeSpecifier}";`);
+    for (const importLine of npmImportLines) {
+      lines.push(importLine);
+    }
     lines.push("");
     for (const decl of functionDecls) {
       lines.push(decl);
@@ -433,6 +451,95 @@ class Emitter {
   }
 
   // --- Function definitions --------------------------------------------
+
+  /**
+   * Builds the local binding name for an external function's npm
+   * value, such as `$ext_Chunk`. It reuses the sanitized JS name of
+   * the Verse function, so the binding is always a valid identifier.
+   */
+  private npmLocalName(fn: FunctionDef): string {
+    return `$ext_${this.jsFunctionName(fn.name)}`;
+  }
+
+  /**
+   * Emits the `import` line for one external function's npm binding.
+   * A named symbol imports as `{ symbol as $ext_Name }`. A missing
+   * symbol means the package's default export, so it imports as
+   * `$ext_Name`.
+   */
+  private emitNpmImportLine(fn: FunctionDef): string {
+    const npmImport = fn.npmImport as { module: string; symbol?: string };
+    const localName = this.npmLocalName(fn);
+    if (npmImport.symbol !== undefined) {
+      return `import { ${npmImport.symbol} as ${localName} } from "${npmImport.module}";`;
+    }
+    return `import ${localName} from "${npmImport.module}";`;
+  }
+
+  /**
+   * Converts a Verse type annotation to a runtime `MarshalType`
+   * object literal, as a JSON-shaped string. Every marshalable
+   * annotation kind maps directly: `int`, `float`, `logic`, `string`,
+   * `void`, and `any` pass through by name; `?t` becomes `option`;
+   * `[]t` becomes `array`; `[k]v` becomes `map`.
+   */
+  private marshalTypeLiteral(type: TypeExpr): string {
+    if (type.kind === "OptionType") {
+      return `{ "kind": "option", "inner": ${this.marshalTypeLiteral(type.element)} }`;
+    }
+    if (type.kind === "ArrayType") {
+      return `{ "kind": "array", "inner": ${this.marshalTypeLiteral(type.element)} }`;
+    }
+    if (type.kind === "MapType") {
+      return (
+        `{ "kind": "map", "key": ${this.marshalTypeLiteral(type.key)}, ` +
+        `"value": ${this.marshalTypeLiteral(type.value)} }`
+      );
+    }
+    if (type.kind === "NamedType") {
+      const kind = type.name.toLowerCase();
+      return `{ "kind": "${kind}" }`;
+    }
+    // A function type or tuple type never reaches an external
+    // signature; analysis rejects it before emission runs.
+    return `{ "kind": "any" }`;
+  }
+
+  /** Builds the `MarshalSpec` object literal for an external function's signature. */
+  private marshalSpecLiteral(fn: FunctionDef): string {
+    const paramLiterals = fn.params.map((p: Param) => this.marshalTypeLiteral(p.type));
+    const resultType = fn.returnType ?? { kind: "NamedType", name: "void", pos: fn.pos };
+    const resultLiteral = this.marshalTypeLiteral(resultType);
+    const paramsLine = `[${paramLiterals.join(", ")}]`;
+    return `{ "params": ${paramsLine}, "result": ${resultLiteral} }`;
+  }
+
+  /**
+   * Emits the wrapper constant for an external, npm-bound function.
+   * A sync external wraps its npm value with `rt.toFailable`. A
+   * `<suspends>` external wraps it with `rt.toFailableAsync`, behind
+   * a small async adapter that accepts and discards the trailing
+   * `$token` argument the call site appends, then unwraps the
+   * resulting `Computation` to the plain value the call site expects.
+   */
+  private emitExternalWrapper(fn: FunctionDef): string {
+    const localName = this.npmLocalName(fn);
+    const spec = this.marshalSpecLiteral(fn);
+    if (!fn.effects.includes("suspends")) {
+      return `const ${fn.name} = rt.toFailable(${localName}, ${spec});`;
+    }
+    const lines: string[] = [
+      `const $ext_wrapped_${fn.name} = rt.toFailableAsync(${localName}, ${spec});`,
+      `async function ${fn.name}(...$args) {`,
+      "  const $token = $args.pop();",
+      "  void $token;",
+      `  const $comp = await $ext_wrapped_${fn.name}(...$args);`,
+      "  for (const $v of $comp) return $v;",
+      "  return undefined;",
+      "}",
+    ];
+    return lines.join("\n");
+  }
 
   private emitFunctionDef(fn: FunctionDef): string {
     const jsName = this.jsFunctionName(fn.name);
