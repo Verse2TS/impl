@@ -16,6 +16,7 @@ import type {
   Param,
   Pos,
   Program,
+  TypeExpr,
 } from "../parser/index.ts";
 import { parse } from "../parser/index.ts";
 import { Scope } from "./scope.ts";
@@ -37,6 +38,41 @@ const KNOWN_EFFECTS = new Set([
   "predicts",
   "no_rollback",
 ]);
+
+/**
+ * Named types that cross the JS boundary with no conversion. An
+ * external function may use these as scalar leaves, on their own,
+ * inside `?`, `[]`, or a map type.
+ */
+const MARSHALABLE_NAMED_TYPES = new Set(["int", "float", "logic", "string", "void", "any"]);
+
+/**
+ * True when a type can cross the external-function JS boundary.
+ * Marshalable types are: `int`, `float`, `logic`, `string`, `void`,
+ * `any`, `?t` where `t` is marshalable, `[]t` where `t` is
+ * marshalable, and `[k]v` where both `k` and `v` are marshalable.
+ * A tuple type is not supported, since the runtime has no
+ * marshaling rule for it yet.
+ */
+function isMarshalableType(type: TypeExpr): boolean {
+  switch (type.kind) {
+    case "NamedType":
+      return MARSHALABLE_NAMED_TYPES.has(type.name);
+    case "OptionType":
+      return isMarshalableType(type.element);
+    case "ArrayType":
+      return isMarshalableType(type.element);
+    case "MapType":
+      return isMarshalableType(type.key) && isMarshalableType(type.value);
+    case "TupleType":
+    case "FunctionType":
+      return false;
+    default: {
+      const unreachable: never = type;
+      return unreachable;
+    }
+  }
+}
 
 /** Runtime builtin functions with the `<suspends>` effect. Chapter 14. */
 const BUILTIN_SUSPENDS_FUNCTIONS = new Set(["Sleep", "NextTick"]);
@@ -181,6 +217,7 @@ class Analyzer {
           item.effects.includes("suspends")
         );
         this.checkEffects(item);
+        this.checkExternal(item);
       } else if (item.kind === "DefinitionExpr") {
         if (item.value.kind === "StructDecl") {
           const structFields = item.value.members
@@ -317,6 +354,54 @@ class Analyzer {
       if (!KNOWN_EFFECTS.has(effect)) {
         this.report("unknown-effect", `"${effect}" is not a known effect.`, fn.pos);
       }
+    }
+  }
+
+  /**
+   * Checks the rules for an external function declaration: it must
+   * carry `<decides>` and an `@npm` attribute together, and every
+   * parameter and return type must be marshalable across the JS
+   * boundary.
+   */
+  checkExternal(fn: FunctionDef): void {
+    if (fn.isExternal) {
+      if (!fn.effects.includes("decides")) {
+        this.report(
+          "external-requires-decides",
+          "An external function must have the <decides> effect.",
+          fn.pos
+        );
+      }
+      if (fn.npmImport === undefined) {
+        this.report(
+          "external-requires-npm",
+          "An external function must have an @npm attribute.",
+          fn.pos
+        );
+      }
+    } else if (fn.npmImport !== undefined) {
+      this.report(
+        "npm-requires-external",
+        "An @npm attribute requires an \"external {}\" body.",
+        fn.pos
+      );
+    }
+    if (!fn.isExternal) return;
+    for (const param of fn.params as Param[]) {
+      if (!isMarshalableType(param.type)) {
+        this.report(
+          "external-unsupported-type",
+          `The type of parameter "${param.name}" cannot cross the JS boundary.`,
+          fn.pos
+        );
+      }
+    }
+    if (fn.returnType !== null && !isMarshalableType(fn.returnType)) {
+      this.report(
+        "external-unsupported-type",
+        "The return type cannot cross the JS boundary.",
+        fn.pos
+      );
     }
   }
 
