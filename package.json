@@ -1,8 +1,21 @@
 {
-  "name": "verse-typescript",
+  "name": "verse2ts",
   "version": "0.1.0",
   "description": "A transpiler that reads Verse source code and writes TypeScript code.",
   "type": "module",
+  "bin": {
+    "verse2ts": "src/cli/index.ts"
+  },
+  "exports": {
+    ".": "./src/emit/index.ts",
+    "./runtime": "./src/runtime/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "bun": ">=1.0.0"
+  },
   "scripts": {
     "test": "bun test",
     "sweep": "bun tools/sweep.ts"
