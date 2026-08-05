@@ -539,3 +539,58 @@ export class VMap<K, V> {  #entries: Array<[K, V]>;
     };
   }
 }
+
+/**
+ * Tells whether `value` is a Verse string: an array of `char`. The
+ * runtime represents a `char` as a one-character string, so this
+ * checks that every element is a string of length one.
+ */
+function isVerseString(value: unknown[]): value is VChar[] {
+  return value.length > 0 && value.every((item) => typeof item === "string" && item.length === 1);
+}
+
+/**
+ * Converts a Verse runtime value to its display text, the way the
+ * Verse book shows a printed value. Use this to build `Print` and
+ * similar output.
+ */
+export function display(value: unknown): string {
+  if (typeof value === "bigint") {
+    return value.toString();
+  }
+  if (typeof value === "number") {
+    return String(value);
+  }
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (isVerseString(value)) {
+      return charsToString(value);
+    }
+    return `array{${value.map(display).join(", ")}}`;
+  }
+  if (value instanceof VTuple) {
+    return `(${value.items.map(display).join(", ")})`;
+  }
+  if (value instanceof VMap) {
+    const pairs = value.entries().map(([key, item]) => `${display(key)} => ${display(item)}`);
+    return `map{${pairs.join(", ")}}`;
+  }
+  if (isPlainDataObject(value)) {
+    if ("tag" in value) {
+      const option = value as unknown as VOption<unknown>;
+      return option.tag === "some" ? `option{${display(option.value)}}` : "false";
+    }
+    if ("__verseMember" in value) {
+      return String(value.__verseMember);
+    }
+  }
+  if (typeof value === "object" && value !== null) {
+    return value.constructor.name;
+  }
+  return String(value);
+}

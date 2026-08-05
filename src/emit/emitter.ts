@@ -362,6 +362,13 @@ class Emitter {
     lines.push("  return __mainResult;");
     lines.push("}");
     lines.push("");
+    lines.push("// Prints the result when this module runs directly. An `import`");
+    lines.push("// of this module (for example, by a test harness) does not");
+    lines.push("// trigger this, since `import.meta.main` stays false.");
+    lines.push("if (import.meta.main && __mainResult !== undefined) {");
+    lines.push("  console.log(rt.display(__mainResult));");
+    lines.push("}");
+    lines.push("");
     if (suspendsNames.length > 0) {
       lines.push("// Exported so a test driver can run one <suspends> function");
       lines.push("// directly, through the scheduler, without going through main().");
