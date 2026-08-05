@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  The template for the tic-tac-toe sample page. All game rules live
+  in tic-tac-toe.verse. This page only shows the board. Run
+  ./showcase.sh: it bundles the game into an inline script and
+  writes the final, self-contained tic-tac-toe.html.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tic-tac-toe in Verse</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1rem;
+        margin-top: 3rem;
+      }
+      #board {
+        display: grid;
+        grid-template-columns: repeat(3, 5rem);
+        grid-template-rows: repeat(3, 5rem);
+        gap: 0.25rem;
+      }
+      .cell {
+        font-size: 2.5rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .cell:disabled {
+        cursor: default;
+        color: #222;
+      }
+      #status {
+        font-size: 1.25rem;
+        min-height: 1.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Tic-tac-toe</h1>
+    <p>The game rules run as Verse code, transpiled to TypeScript.</p>
+    <div id="status"></div>
+    <div id="board"></div>
+    <button id="reset" type="button">New game</button>
+    <script type="module">
+<!--GLUE-->
+    </script>
+  </body>
+</html>

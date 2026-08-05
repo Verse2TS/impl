@@ -31,6 +31,27 @@ Each sample prints the displayed value of its final top-level expression.
 | `functions.verse` | A recursive function: factorial. | `720` |
 | `classes.verse` | A class with fields and a method, built from an archetype. | `150` |
 | `data-modeling.verse` | A struct, an enum, and a function that combines both. | `(1, 1)` |
+| `tic-tac-toe/tic-tac-toe.verse` | A full game: all rules in a Verse class, with a browser page. | A board transcript, move by move, then `game`. |
+
+## The tic-tac-toe browser showcase
+
+The `tic-tac-toe/` sample also runs in a browser. All game rules live
+in `tic-tac-toe.verse`. The page template
+(`tic-tac-toe.template.html`) and the glue script (`glue.ts`) hold no
+game logic. The glue imports the transpiled module, gets the `game`
+instance from `main()`, and calls the class methods for each click.
+
+Build the page:
+
+```sh
+samples/tic-tac-toe/showcase.sh
+```
+
+The script transpiles the Verse code, bundles it with the glue and
+the runtime, and puts the result inline into the template. It writes
+one self-contained file: `samples/tic-tac-toe/tic-tac-toe.html`.
+Open that file in a browser. Git ignores the two generated files
+(`tic-tac-toe.ts` and `tic-tac-toe.html`).
 
 ## A note on concurrency
 

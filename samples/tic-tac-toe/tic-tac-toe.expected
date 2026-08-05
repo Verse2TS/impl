@@ -1,0 +1,30 @@
+(X to move
+. . . 
+. . . 
+. . . 
+
+O to move
+X . . 
+. . . 
+. . . 
+
+X to move
+X . . 
+O . . 
+. . . 
+
+O to move
+X X . 
+O . . 
+. . . 
+
+X to move
+X X . 
+O O . 
+. . . 
+
+X wins
+X X X 
+O O . 
+. . . 
+, game)

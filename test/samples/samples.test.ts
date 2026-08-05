@@ -22,18 +22,33 @@ const CLI_PATH = join(REPO_ROOT, "src/cli/index.ts");
 /** The absolute path of the runtime entry point. */
 const RUNTIME_PATH = join(REPO_ROOT, "src/runtime/index.ts");
 
-/** Lists `.verse` file names (without the extension) in `samples/`. */
+/**
+ * Lists `.verse` sample names (without the extension) in `samples/`.
+ * A name is relative to `samples/`. The scan looks in `samples/` and
+ * one level down, so a sample can live in its own subdirectory, for
+ * example `tic-tac-toe/tic-tac-toe`.
+ */
 async function listSampleNames(): Promise<string[]> {
-  let entries: string[];
+  let entries: Awaited<ReturnType<typeof readdir>>;
   try {
-    entries = await readdir(SAMPLES_DIR);
+    entries = await readdir(SAMPLES_DIR, { withFileTypes: true });
   } catch {
     return [];
   }
-  return entries
-    .filter((name) => name.endsWith(".verse"))
-    .map((name) => name.replace(/\.verse$/, ""))
-    .sort();
+  const names: string[] = [];
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith(".verse")) {
+      names.push(entry.name.replace(/\.verse$/, ""));
+    } else if (entry.isDirectory()) {
+      const inner = await readdir(join(SAMPLES_DIR, entry.name));
+      for (const name of inner) {
+        if (name.endsWith(".verse")) {
+          names.push(`${entry.name}/${name.replace(/\.verse$/, "")}`);
+        }
+      }
+    }
+  }
+  return names.sort();
 }
 
 const sampleNames = await listSampleNames();
@@ -56,7 +71,7 @@ describe("samples/", () => {
       }
 
       const dir = await mkdtemp(join(tmpdir(), "verse-samples-"));
-      const outPath = join(dir, `${name}.ts`);
+      const outPath = join(dir, `${name.replaceAll("/", "-")}.ts`);
 
       const transpileProc = Bun.spawn(
         ["bun", CLI_PATH, inputPath, "-o", outPath, "--runtime", RUNTIME_PATH],
