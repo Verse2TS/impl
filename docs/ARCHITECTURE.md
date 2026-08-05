@@ -25,7 +25,7 @@ The transpiler is a pipeline with four stages.
 1. The lexer reads source text and gives tokens. It converts indentation into block tokens.
 2. The parser reads tokens and gives an AST.
 3. The analysis stage checks the AST. It resolves names and checks effects such as `<decides>` and `<transacts>`.
-4. The emitter reads the checked AST and writes TypeScript code. The code imports the runtime.
+4. The emitter reads the checked AST and writes TypeScript code. The code imports the runtime from `verse2ts/runtime` by default, or from a `--runtime` override. When run directly, the emitted module prints the displayed value of its final top-level expression.
 
 ### Why analysis comes before emit
 
@@ -40,4 +40,4 @@ The emitter must know which expressions can fail. A call with `[]` brackets is f
 | `src/parser/` | Stage 2 |
 | `src/analysis/` | Stage 3 |
 | `src/emit/` | Stage 4 |
-| `src/cli/` | Entry point |
+| `src/cli/` | The `verse2ts` bin: flags `-o`/`--out`, `--runtime`, `-h`/`--help`, `-v`/`--version` |

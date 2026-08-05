@@ -10,13 +10,26 @@ Verse is a functional logic language from Epic Games. A Verse expression can giv
 
 ## Use
 
-Transpile one file:
+Install the package, then transpile and run a file with the packaged CLI:
 
 ```
-bun src/cli/index.ts program.verse
+bun add verse2ts
+bunx verse2ts program.verse
+bun program.ts
 ```
 
-The command writes `program.ts` next to the input file.
+The command writes `program.ts` next to the input file. The emitted file
+imports the runtime from `verse2ts/runtime` by default.
+
+If you work inside this repo, point `--runtime` at the local runtime file:
+
+```
+bun src/cli/index.ts program.verse --runtime "$(pwd)/src/runtime/index.ts"
+bun program.ts
+```
+
+The `samples/` directory has small, standalone Verse programs that show
+one language feature each. See `samples/README.md` for the sample list.
 
 ## Develop
 

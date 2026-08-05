@@ -118,4 +118,19 @@ Deliverables:
 2. Record pass, fail, and skip for each file in a report.
 3. Fix defects found by the sweep, one TDD loop per defect.
 
+## M8 — CLI packaging and samples
+
+Status: done.
+
+Deliverables:
+
+1. A bun package manifest for `verse2ts`, with a `bin`, two `exports` entries (emitter and runtime), and a `files` list.
+2. CLI flags: `-o`/`--out`, `--runtime`, `-h`/`--help`, `-v`/`--version`.
+3. A default emitted runtime import of `verse2ts/runtime`, with a `--runtime` override for in-repo use.
+4. Result printing: a direct run of an emitted module prints the displayed value of its final top-level expression.
+5. A `samples/` directory with six standalone Verse programs, expected outputs, and a runner test.
+6. A package smoke test that packs the tarball, installs it, and runs the bin.
+
+Reference: `package.json`, `src/cli/`, `src/runtime/`, `samples/`.
+
 Out of scope for all milestones: `Verse.org` platform modules, persistence (chapter 17), evolution rules (chapter 18), live variables (chapter 15).
