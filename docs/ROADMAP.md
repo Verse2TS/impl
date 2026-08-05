@@ -133,4 +133,22 @@ Deliverables:
 
 Reference: `package.json`, `src/cli/`, `src/runtime/`, `samples/`.
 
+## M9 — npm interop (one way)
+
+Status: done.
+
+Let Verse code call TypeScript functions from npm packages. The interop is one way: Verse consumes TypeScript. The boundary is explicit and failable.
+
+Deliverables:
+
+1. A runtime wrapper `toFailable(fn, spec)`. It returns a function that yields a `Computation`. A thrown exception gives failure. A `null` or `undefined` result gives failure. An async variant `toFailableAsync` awaits a `Promise` and maps rejection to failure.
+2. Value marshaling at the boundary, driven by a spec: `int` (bigint to number), `float`, `logic`, `string` (plain string passthrough), `?t`, `[]t`, `map`, and `any` passthrough.
+3. Parser support for the `@npm("package", "symbol")` attribute and the `external {}` function body.
+4. Analysis rules: an external function must have `<decides>`; an `external {}` body must have `@npm`; signature types must be marshalable. External names bind in scope with their declared effects.
+5. Emit: one `import` line per npm binding, and a `rt.toFailable` (or `rt.toFailableAsync` for `<suspends>`) wrapper constant per external function.
+6. End-to-end tests that call a local TypeScript module and check success, failure, and async paths.
+7. A `docs/INTEROP.md` guide.
+
+Out of scope for M9: Verse code as a library for TypeScript, class or interface types at the boundary, rollback of external side effects.
+
 Out of scope for all milestones: `Verse.org` platform modules, persistence (chapter 17), evolution rules (chapter 18), live variables (chapter 15).
