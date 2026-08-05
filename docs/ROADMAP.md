@@ -151,4 +151,15 @@ Deliverables:
 
 Out of scope for M9: Verse code as a library for TypeScript, class or interface types at the boundary, rollback of external side effects.
 
+## M10 — Combined transpiler + runner
+
+Status: done.
+
+Deliverables:
+
+1. A new CLI binary `xverse2ts` that transpiles a `.verse` file and runs the emitted TypeScript in one step.
+2. The tool prints the program output to stdout and reports errors on stderr with a nonzero exit code.
+3. CLI flags: `-h`/`--help`, `-v`/`--version`, `--no-cleanup`, `--runtime`.
+4. End-to-end tests in `test/cli/xverse2ts.test.ts`.
+
 Out of scope for all milestones: `Verse.org` platform modules, persistence (chapter 17), evolution rules (chapter 18), live variables (chapter 15).

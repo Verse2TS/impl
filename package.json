@@ -4,7 +4,8 @@
   "description": "A transpiler that reads Verse source code and writes TypeScript code.",
   "type": "module",
   "bin": {
-    "verse2ts": "src/cli/index.ts"
+    "verse2ts": "src/cli/index.ts",
+    "xverse2ts": "src/cli/xverse2ts.ts"
   },
   "exports": {
     ".": "./src/emit/index.ts",
