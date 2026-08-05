@@ -80,6 +80,29 @@ describe("string concatenation", () => {
   });
 });
 
+describe("string interpolation", () => {
+  test("a newline escape in an indented interpolated string stays a bare newline", async () => {
+    // Regression: `escapeTemplate` left a real newline in the emitted
+    // template literal. The emitter's `indent` helper then indented
+    // the literal's second line, so the runtime string gained spaces.
+    const source =
+      "F():string =\n" +
+      '    var S : string = "a"\n' +
+      '    set S = "{S}\\nb"\n' +
+      "    return(S)\n" +
+      "F()\n";
+    const result = await transpileAndRun(source);
+    expect(result).toBe("a\nb");
+  });
+
+  test("tab and carriage-return escapes in an interpolated string", async () => {
+    const source =
+      'X : string = "v"\n' + 'Y : string = "{X}\\t{X}\\r"\n' + "Y\n";
+    const result = await transpileAndRun(source);
+    expect(result).toBe("v\tv\r");
+  });
+});
+
 describe("arrays", () => {
   test("an array literal round-trips its elements", async () => {
     const result = await transpileAndRun("array{1, 2, 3}\n");

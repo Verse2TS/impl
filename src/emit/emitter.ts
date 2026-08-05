@@ -2013,9 +2013,21 @@ function jsFloatLiteral(value: number): string {
   return `${value}`;
 }
 
-/** Escapes text for use inside a TypeScript template literal. */
+/**
+ * Escapes text for use inside a TypeScript template literal.
+ * Control characters become escape sequences, so the literal stays
+ * on one source line. A real newline in the literal would let the
+ * `indent` helper push spaces into the runtime string value.
+ */
 function escapeTemplate(text: string): string {
-  return text.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/`/g, "\\`")
+    .replace(/\$\{/g, "\\${")
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t")
+    .replace(/\0/g, "\\0");
 }
 
 /** Emits a full TypeScript module for `program`. */
