@@ -38,4 +38,4 @@ This set has no concurrency sample. A `<suspends>` function, `sync`, and
 `race` all need a suspends context and a cancel token. Top-level module
 code has neither. A direct `bun <file>.ts` run cannot drive these
 constructs to a printed result. The conformance suite and the emit test
-suite cover concurrency instead, through a scheduler-aware test harness.
+suite cover concurrency instead. They use a scheduler-aware test harness.

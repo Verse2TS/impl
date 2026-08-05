@@ -593,7 +593,7 @@ class Parser {
     if (this.check("Identifier") && this.looksLikeParametricDef()) {
       const pos = this.posOf(this.current());
       const name = this.advance().text;
-      this.skipClassAttributes(); // discard a name attribute, e.g. `<public>`
+      this.skipClassAttributes(); // discard a name attribute, for example `<public>`
       const typeParams = this.parseTypeParamNames();
       this.expect("ColonEquals", "expected \":=\" after a parametric definition's parameter list");
       const value = this.attachTrailingColonBlock(this.parseRange());
@@ -602,7 +602,7 @@ class Parser {
     if (this.check("Identifier") && this.checkAt(this.offsetAfterNameAttributes(), "ColonEquals")) {
       const pos = this.posOf(this.current());
       const name = this.advance().text;
-      this.skipClassAttributes(); // discard a name attribute, e.g. `<public>`
+      this.skipClassAttributes(); // discard a name attribute, for example `<public>`
       this.advance(); // ColonEquals
       const value = this.attachTrailingColonBlock(this.parseRange());
       return { kind: "DefinitionExpr", name, type: null, value, pos };
@@ -614,7 +614,7 @@ class Parser {
     ) {
       const pos = this.posOf(this.current());
       const name = this.advance().text;
-      this.skipClassAttributes(); // discard a name attribute, e.g. `<public>`
+      this.skipClassAttributes(); // discard a name attribute, for example `<public>`
       this.advance(); // Colon
       const type = this.parseType();
       // A typed local may use `:=` in place of `=`, for example

@@ -2,7 +2,7 @@
 
 A transpiler that reads Verse source code and writes TypeScript code.
 
-Verse is a functional logic language from Epic Games. A Verse expression can give zero, one, or many values. Zero values is a failure. Many values is a choice. This transpiler keeps that behavior. The emitted TypeScript calls a small runtime that models failure, choice, transactional rollback, and structured concurrency.
+Verse is a functional logic language from Epic Games. A Verse expression can give zero, one, or many values. Zero values is a failure. Many values is a choice. This transpiler keeps that behavior. The emitted TypeScript calls a small runtime. The runtime models failure, choice, transactional rollback, and structured concurrency.
 
 ## Requirements
 
@@ -39,7 +39,7 @@ one language feature each. See `samples/README.md` for the sample list.
 
 ## Project state
 
-The pipeline has five stages: lexer, parser, analysis, emitter, and runtime. All stages are complete for the core language. See `docs/ROADMAP.md` for milestone status and `docs/CONFORMANCE.md` for the current conformance numbers against the reference test corpus.
+The pipeline has five stages: lexer, parser, analysis, emitter, and runtime. All stages are complete for the core language. See `docs/ROADMAP.md` for milestone status. See `docs/CONFORMANCE.md` for the conformance numbers against the reference test corpus.
 
 Supported now: failure contexts, `<decides>`/`<transacts>` effects, transactional rollback, arrays, maps, options, structs, enums, classes, interfaces, dynamic casts, `for`/`loop`/`defer`, comprehensions, string interpolation, `assert`, container intrinsics (`Length`, `Find`, `Insert`, `Remove`, and more), structured concurrency (`sync`, `race`, `rush`, `branch`, `spawn`) on a deterministic scheduler, and parametric definitions with `where` clauses (parsed, then erased).
 

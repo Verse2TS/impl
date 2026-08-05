@@ -148,7 +148,7 @@ function marshalArgs(verseArgs: unknown[], spec: MarshalSpec): unknown[] {
 
 /**
  * Marshals a JS result to a Verse value, per `spec.result`. Returns
- * `{ ok: false }` when the result should fail: a thrown-away `null`
+ * `{ ok: false }` when the result must fail: a thrown-away `null`
  * or `undefined` for a non-option, non-void result type. Returns
  * `{ ok: true, value }` otherwise, including a `none()` value for a
  * `null`/`undefined` option result.

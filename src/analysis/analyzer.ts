@@ -902,7 +902,7 @@ class Analyzer {
 
   /**
    * Reports a diagnostic when `rush` or `branch` sits directly in a
-   * loop or for body. Chapter 14 bans this, since it could create an
+   * loop or for body. Chapter 14 bans this, since it can create an
    * unbounded number of tasks. Wrap the expression in a function
    * instead.
    */

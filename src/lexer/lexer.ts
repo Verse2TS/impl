@@ -456,7 +456,7 @@ export function tokenize(source: string): Token[] {
       return;
     }
     // An unrecognized character. Skip it so the lexer always makes
-    // progress. This should not happen for well-formed Verse source.
+    // progress. This does not happen for well-formed Verse source.
     advance();
   }
 
